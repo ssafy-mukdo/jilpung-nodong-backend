@@ -1,0 +1,4 @@
+jwt:
+  access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:15m}
+  cookie-secure: true
+  allowed-origins: ${ALLOWED_ORIGINS}

@@ -1,3 +1,23 @@
 spring:
   application:
     name: jilpung-nodong-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/jilpung_nodong}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD}
+  sql:
+    init:
+      mode: never
+
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+jwt:
+  secret: ${JWT_SECRET}
+  issuer: jilpung-nodong-backend
+  access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:1d}
+  refresh-token-ttl: ${JWT_REFRESH_TOKEN_TTL:7d}
+  cookie-secure: ${COOKIE_SECURE:false}
+  allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}

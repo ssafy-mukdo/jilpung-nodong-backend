@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:auth;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+jwt:
+  secret: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+  issuer: jilpung-nodong-backend
+  access-token-ttl: 1d
+  refresh-token-ttl: 7d
+  cookie-secure: false
+  allowed-origins:
+    - http://localhost:5173
+    - http://localhost:8080
