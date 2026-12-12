@@ -1,0 +1,307 @@
+package com.ssafy.jilpungnodong.controller;
+
+import com.ssafy.jilpungnodong.mapper.MemberMapper;
+import com.ssafy.jilpungnodong.mapper.RefreshTokenMapper;
+import com.ssafy.jilpungnodong.entity.RefreshToken;
+import com.ssafy.jilpungnodong.security.jwt.JwtProperties;
+import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
+import com.ssafy.jilpungnodong.service.AuthService;
+import jakarta.servlet.http.Cookie;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {
+        "spring.datasource.url=${AUTH_TEST_DB_URL}",
+        "spring.datasource.username=${AUTH_TEST_DB_USERNAME:auth_test}",
+        "spring.datasource.password=${AUTH_TEST_DB_PASSWORD:}"
+})
+@AutoConfigureMockMvc
+@Import(AuthApiTest.AdminProbe.class)
+@EnabledIfEnvironmentVariable(named = "AUTH_TEST_DB_URL", matches = "jdbc:postgresql:.*")
+class AuthApiTest {
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PasswordEncoder passwordEncoder;
+    @Autowired JwtEncoder encoder;
+    @Autowired JwtProperties properties;
+    @Autowired JwtTokenProvider provider;
+    @Autowired MemberMapper members;
+    @Autowired RefreshTokenMapper refreshTokens;
+    @Autowired AuthService authService;
+    private final List<String> emails = new ArrayList<>();
+
+    @AfterEach
+    void cleanupOwnMembers() {
+        for (String email : emails) {
+            jdbc.update("DELETE FROM member WHERE email = ?", email);
+        }
+    }
+
+    @Test
+    @DisplayName("가입·로그인·내 정보 조회와 해시 저장·쿠키·응답 형식을 검증한다")
+    void signupLoginMe() throws Exception {
+        String email = register();
+        long id = members.findByEmail(email).getMemberId();
+        assertThat(passwordEncoder.matches("password123", members.findById(id).getPassword())).isTrue();
+        MvcResult result = login(email);
+        JsonNode data = body(result).get("data");
+        assertThat(data.get("expiresIn").asLong()).isEqualTo(86400);
+        assertThat(data.has("refreshToken")).isFalse();
+        Cookie cookie = refreshCookie(result);
+        assertThat(cookie.isHttpOnly()).isTrue();
+        assertThat(cookie.getPath()).isEqualTo("/api/v1/auth");
+        assertThat(cookie.getMaxAge()).isEqualTo(604800);
+        assertThat(result.getResponse().getHeader("Set-Cookie")).contains("SameSite=Lax");
+        String savedHash = jdbc.queryForObject("SELECT token_hash FROM refresh_token WHERE member_id = ?",
+                String.class, id);
+        assertThat(savedHash).hasSize(64).isNotEqualTo(cookie.getValue());
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + access(result)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.memberId").value(id))
+                .andExpect(jsonPath("$.data.email").value(email))
+                .andExpect(jsonPath("$.data.memberRole").value("USER"))
+                .andExpect(jsonPath("$.data.role").doesNotExist())
+                .andExpect(jsonPath("$.data.password").doesNotExist());
+        assertThat(members.findById(id).getCreatedAt()).isNotNull();
+        assertThat(members.findById(id).getUpdatedAt()).isNotNull();
+        RefreshToken saved = refreshTokens.findByHash(savedHash);
+        assertThat(saved.getRefreshTokenId()).isNotNull();
+        assertThat(saved.getMemberId()).isEqualTo(id);
+        assertThat(saved.getExpiresAt()).isAfter(Instant.now());
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("중복 이메일·잘못된 비밀번호·입력 오류를 구분한다")
+    void rejectsInvalidInput() throws Exception {
+        String email = register();
+        mvc.perform(post("/api/v1/members").contentType(MediaType.APPLICATION_JSON)
+                        .content(credentials(email.toUpperCase(), "password123")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.errorCode").value("EMAIL_DUPLICATED"));
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(credentials(email, "wrong")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_CREDENTIALS"))
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(credentials("missing@example.com", "wrong")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_CREDENTIALS"));
+        mvc.perform(post("/api/v1/members").contentType(MediaType.APPLICATION_JSON)
+                        .content(credentials("bad-email", "short")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.email").exists())
+                .andExpect(jsonPath("$.errors.password").exists());
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("누락·만료·변조 Access Token은 공통 401 응답으로 처리한다")
+    void accessTokenValidation() throws Exception {
+        String email = register();
+        Long id = members.findByEmail(email).getMemberId();
+        mvc.perform(get("/api/v1/members/me")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+        String expired = signedToken(id, Instant.now().minusSeconds(10));
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + expired))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("ACCESS_TOKEN_EXPIRED"));
+        String valid = provider.issue(id).accessToken();
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer x" + valid))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.success").value(false));
+        String nonexistent = provider.issue(Long.MAX_VALUE).accessToken();
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + nonexistent))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("재발급은 쿠키를 교체하고 이전 토큰의 재사용을 거절한다")
+    void refreshRotation() throws Exception {
+        String email = register();
+        Cookie old = refreshCookie(login(email));
+        MvcResult result = mvc.perform(post("/api/v1/auth/refresh").cookie(old)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .header("Authorization", "Bearer expired-or-invalid"))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(refreshCookie(result).getValue()).isNotEqualTo(old.getValue());
+        mvc.perform(post("/api/v1/auth/refresh").cookie(old).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_REFRESH_TOKEN"))
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        mvc.perform(post("/api/v1/auth/refresh").header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isUnauthorized());
+        Cookie current = refreshCookie(result);
+        jdbc.update("UPDATE refresh_token SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE member_id = ?",
+                members.findByEmail(email).getMemberId());
+        mvc.perform(post("/api/v1/auth/refresh").cookie(current).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("새 로그인은 이전 Refresh Token을 교체한다")
+    void onlyOneRefreshPerMember() throws Exception {
+        String email = register();
+        Cookie old = refreshCookie(login(email));
+        login(email);
+        Long id = members.findByEmail(email).getMemberId();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM refresh_token WHERE member_id = ?", Long.class, id))
+                .isEqualTo(1L);
+        mvc.perform(post("/api/v1/auth/refresh").cookie(old).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("쿠키 변경 요청은 CSRF 방어 헤더가 필요하고 허용 출처만 접근할 수 있다")
+    void cookieCsrfAndCors() throws Exception {
+        String email = register();
+        Cookie cookie = refreshCookie(login(email));
+        mvc.perform(post("/api/v1/auth/refresh").cookie(cookie))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+        mvc.perform(post("/api/v1/auth/logout").cookie(cookie))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/auth/refresh").cookie(cookie)
+                        .header("X-Requested-With", "XMLHttpRequest").header("Origin", "https://evil.example"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+        mvc.perform(options("/api/v1/auth/refresh").header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "POST")
+                        .header("Access-Control-Request-Headers", "X-Requested-With"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"))
+                .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+    }
+
+    @Test
+    @DisplayName("로그아웃은 쿠키와 DB 토큰을 삭제하고 반복 호출에도 204를 반환한다")
+    void logout() throws Exception {
+        String email = register();
+        MvcResult login = login(email);
+        Cookie cookie = refreshCookie(login);
+        MvcResult result = mvc.perform(post("/api/v1/auth/logout").cookie(cookie)
+                        .header("Authorization", "Bearer expired-or-invalid")
+                        .header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isNoContent()).andExpect(content().string("")).andReturn();
+        assertThat(refreshCookie(result).getMaxAge()).isZero();
+        assertThat(refreshCookie(result).getPath()).isEqualTo("/api/v1/auth");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM refresh_token WHERE member_id = ?",
+                Long.class, members.findByEmail(email).getMemberId())).isZero();
+        mvc.perform(post("/api/v1/auth/logout").header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/auth/refresh").cookie(cookie).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isUnauthorized());
+        // 차단 목록 미사용 정책: 기존 Access Token은 로그아웃 후에도 만료까지 유효하다.
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + access(login)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("관리자 경로는 현재 DB 권한으로 검사한다")
+    void adminAuthorization() throws Exception {
+        String email = register();
+        String token = access(login(email));
+        mvc.perform(get("/api/v1/admin/auth-test").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+        jdbc.update("UPDATE member SET member_role = 'ADMIN' WHERE email = ?", email);
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.memberRole").value("ADMIN"));
+        mvc.perform(get("/api/v1/admin/auth-test").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        jdbc.update("UPDATE member SET member_role = 'USER' WHERE email = ?", email);
+        mvc.perform(get("/api/v1/admin/auth-test").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("PostgreSQL에서 같은 Refresh Token으로 동시 재발급하면 하나만 성공한다")
+    void concurrentRefresh() throws Exception {
+        String email = register();
+        String raw = refreshCookie(login(email)).getValue();
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Callable<Boolean> task = () -> {
+                start.await();
+                try { authService.refresh(raw); return true; }
+                catch (com.ssafy.jilpungnodong.exception.BusinessException ex) { return false; }
+            };
+            Future<Boolean> first = executor.submit(task);
+            Future<Boolean> second = executor.submit(task);
+            start.countDown();
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        }
+    }
+
+    private String register() throws Exception {
+        String email = "auth-test-" + UUID.randomUUID() + "@example.com";
+        emails.add(email);
+        mvc.perform(post("/api/v1/members").contentType(MediaType.APPLICATION_JSON)
+                        .content(credentials(email, "password123")))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.memberRole").value("USER"))
+                .andExpect(jsonPath("$.data.password").doesNotExist());
+        return email;
+    }
+
+    private MvcResult login(String email) throws Exception {
+        return mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(credentials(email, "password123")))
+                .andExpect(status().isOk()).andReturn();
+    }
+
+    private String credentials(String email, String password) {
+        return json.writeValueAsString(java.util.Map.of("email", email, "password", password));
+    }
+
+    private JsonNode body(MvcResult result) throws Exception {
+        return json.readTree(result.getResponse().getContentAsString());
+    }
+
+    private String access(MvcResult result) throws Exception {
+        return body(result).get("data").get("accessToken").asString();
+    }
+
+    private Cookie refreshCookie(MvcResult result) {
+        Cookie cookie = result.getResponse().getCookie("refresh_token");
+        assertThat(cookie).isNotNull();
+        return cookie;
+    }
+
+    private String signedToken(Long memberId, Instant expiresAt) {
+        JwtClaimsSet claims = JwtClaimsSet.builder().issuer(properties.issuer()).subject(memberId.toString())
+                .issuedAt(expiresAt.minusSeconds(60)).notBefore(expiresAt.minusSeconds(60))
+                .expiresAt(expiresAt).id(UUID.randomUUID().toString()).build();
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
+    }
+
+    @RestController
+    static class AdminProbe {
+        @GetMapping("/api/v1/admin/auth-test")
+        String probe() { return "ok"; }
+    }
+}
