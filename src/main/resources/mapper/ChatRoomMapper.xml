@@ -10,4 +10,16 @@
         FROM chat_room
         WHERE room_id = #{roomId}
     </select>
+    <select id="findPageByMemberId" resultType="com.ssafy.jilpungnodong.entity.ChatRoom">
+        SELECT room_id, member_id, title, created_at, updated_at
+        FROM chat_room
+        WHERE member_id = #{memberId}
+        ORDER BY updated_at DESC, room_id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+    <select id="countByMemberId" resultType="long">
+        SELECT COUNT(*)
+        FROM chat_room
+        WHERE member_id = #{memberId}
+    </select>
 </mapper>

@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.controller;
 
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
+import com.ssafy.jilpungnodong.dto.chat.ChatRoomPageResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatRoomRequest;
 import com.ssafy.jilpungnodong.response.ApiResponse;
 import com.ssafy.jilpungnodong.security.CurrentMember;
@@ -10,6 +11,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -28,5 +31,14 @@ public class ChatRoomController {
     ) {
         return ResponseEntity.status(201)
                 .body(ApiResponse.ok(chatRoomService.create(member.memberId(), request)));
+    }
+
+    @GetMapping
+    public ApiResponse<ChatRoomPageResponse> list(
+            @AuthenticationPrincipal CurrentMember member,
+            @RequestParam(defaultValue = "0") long page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.ok(chatRoomService.list(member.memberId(), page, size));
     }
 }

@@ -20,6 +20,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -45,6 +46,7 @@ class ChatRoomApiTest {
     private String email;
     private Long memberId;
     private String accessToken;
+    private String foreignEmail;
 
     @BeforeEach
     void createMember() {
@@ -59,6 +61,9 @@ class ChatRoomApiTest {
     void cleanupOwnMember() {
         if (email != null) {
             jdbc.update("DELETE FROM member WHERE email = ?", email);
+        }
+        if (foreignEmail != null) {
+            jdbc.update("DELETE FROM member WHERE email = ?", foreignEmail);
         }
     }
 
@@ -119,5 +124,81 @@ class ChatRoomApiTest {
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_room WHERE member_id = ?", Long.class, memberId))
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("목록은 본인 채팅방만 updatedAt과 roomId 내림차순으로 페이징한다")
+    void listsOwnRoomsInStableOrderAndPages() throws Exception {
+        Long foreignMemberId = createForeignMember();
+        long first = createRoom(memberId, "first");
+        long second = createRoom(memberId, "second");
+        long third = createRoom(memberId, "third");
+        createRoom(foreignMemberId, "foreign");
+        jdbc.update("UPDATE chat_room SET updated_at = TIMESTAMPTZ '2026-01-01 00:00:00+00' WHERE member_id = ?", memberId);
+
+        mvc.perform(get("/api/v1/chat-rooms?page=0&size=2")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(2))
+                .andExpect(jsonPath("$.data.totalElements").value(3))
+                .andExpect(jsonPath("$.data.totalPages").value(2))
+                .andExpect(jsonPath("$.data.content.length()").value(2))
+                .andExpect(jsonPath("$.data.content[0].roomId").value(third))
+                .andExpect(jsonPath("$.data.content[1].roomId").value(second));
+
+        mvc.perform(get("/api/v1/chat-rooms?page=1&size=2")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].roomId").value(first));
+    }
+
+    @Test
+    @DisplayName("목록이 비어 있으면 빈 페이지를 반환한다")
+    void returnsEmptyPage() throws Exception {
+        mvc.perform(get("/api/v1/chat-rooms")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.totalPages").value(0))
+                .andExpect(jsonPath("$.data.content.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("페이지·사이즈가 유효하지 않으면 목록 조회를 거절한다")
+    void validatesPagination() throws Exception {
+        for (String query : new String[]{"page=-1", "size=0", "size=101", "page=9223372036854775807&size=100"}) {
+            mvc.perform(get("/api/v1/chat-rooms?" + query)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+    }
+
+    @Test
+    @DisplayName("목록 조회도 인증이 필요하다")
+    void listRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v1/chat-rooms"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+    }
+
+    private Long createForeignMember() {
+        foreignEmail = "chat-room-foreign-" + UUID.randomUUID() + "@example.com";
+        Member member = Member.create(foreignEmail, "test-password-hash");
+        members.insert(member);
+        return member.getMemberId();
+    }
+
+    private long createRoom(Long ownerId, String title) {
+        return jdbc.queryForObject(
+                "INSERT INTO chat_room (member_id, title) VALUES (?, ?) RETURNING room_id",
+                Long.class,
+                ownerId,
+                title
+        );
     }
 }

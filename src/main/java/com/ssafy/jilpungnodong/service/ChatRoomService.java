@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
+import com.ssafy.jilpungnodong.dto.chat.ChatRoomPageResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatRoomRequest;
 import com.ssafy.jilpungnodong.entity.ChatRoom;
 import com.ssafy.jilpungnodong.exception.BusinessException;
@@ -9,6 +10,8 @@ import com.ssafy.jilpungnodong.mapper.ChatRoomMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -32,5 +35,27 @@ public class ChatRoomService {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR);
         }
         return ChatRoomResponse.from(created);
+    }
+
+    @Transactional(readOnly = true)
+    public ChatRoomPageResponse list(Long memberId, long page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        final long offset;
+        try {
+            offset = Math.multiplyExact(page, (long) size);
+        } catch (ArithmeticException exception) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        List<ChatRoomResponse> content = chatRoomMapper.findPageByMemberId(memberId, size, offset)
+                .stream()
+                .map(ChatRoomResponse::from)
+                .toList();
+        long totalElements = chatRoomMapper.countByMemberId(memberId);
+        long totalPages = totalElements / size + (totalElements % size == 0 ? 0 : 1);
+        return new ChatRoomPageResponse(content, page, size, totalElements, totalPages);
     }
 }
