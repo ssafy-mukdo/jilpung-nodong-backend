@@ -1,7 +1,9 @@
 package com.ssafy.jilpungnodong.service;
 
-import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
+import java.util.List;
+
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomPageResponse;
+import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatRoomRequest;
 import com.ssafy.jilpungnodong.entity.ChatRoom;
 import com.ssafy.jilpungnodong.exception.BusinessException;
@@ -10,8 +12,6 @@ import com.ssafy.jilpungnodong.mapper.ChatRoomMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -57,5 +57,18 @@ public class ChatRoomService {
         long totalElements = chatRoomMapper.countByMemberId(memberId);
         long totalPages = totalElements / size + (totalElements % size == 0 ? 0 : 1);
         return new ChatRoomPageResponse(content, page, size, totalElements, totalPages);
+    }
+
+    @Transactional(readOnly = true)
+    public ChatRoomResponse get(Long memberId, long roomId) {
+        if (roomId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        ChatRoom chatRoom = chatRoomMapper.findByIdAndMemberId(roomId, memberId);
+        if (chatRoom == null) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+        }
+        return ChatRoomResponse.from(chatRoom);
     }
 }

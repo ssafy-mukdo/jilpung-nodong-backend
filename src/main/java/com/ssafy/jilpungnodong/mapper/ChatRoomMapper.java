@@ -1,7 +1,8 @@
 package com.ssafy.jilpungnodong.mapper;
 
-import com.ssafy.jilpungnodong.entity.ChatRoom;
 import java.util.List;
+
+import com.ssafy.jilpungnodong.entity.ChatRoom;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -11,6 +12,8 @@ public interface ChatRoomMapper {
     int insert(ChatRoom chatRoom);
 
     ChatRoom findById(@Param("roomId") Long roomId);
+
+    ChatRoom findByIdAndMemberId(@Param("roomId") Long roomId, @Param("memberId") Long memberId);
 
     List<ChatRoom> findPageByMemberId(
             @Param("memberId") Long memberId,

@@ -10,6 +10,11 @@
         FROM chat_room
         WHERE room_id = #{roomId}
     </select>
+    <select id="findByIdAndMemberId" resultType="com.ssafy.jilpungnodong.entity.ChatRoom">
+        SELECT room_id, member_id, title, created_at, updated_at
+        FROM chat_room
+        WHERE room_id = #{roomId} AND member_id = #{memberId}
+    </select>
     <select id="findPageByMemberId" resultType="com.ssafy.jilpungnodong.entity.ChatRoom">
         SELECT room_id, member_id, title, created_at, updated_at
         FROM chat_room

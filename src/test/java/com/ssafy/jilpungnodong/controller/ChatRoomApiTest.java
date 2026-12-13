@@ -1,9 +1,10 @@
 package com.ssafy.jilpungnodong.controller;
 
+import java.util.UUID;
+
 import com.ssafy.jilpungnodong.entity.Member;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
-import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -184,6 +185,56 @@ class ChatRoomApiTest {
         mvc.perform(get("/api/v1/chat-rooms"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName("회원은 본인 채팅방 상세와 DB 시각을 조회한다")
+    void getsOwnChatRoom() throws Exception {
+        long roomId = createRoom(memberId, "내 채팅방");
+
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}", roomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.roomId").value(roomId))
+                .andExpect(jsonPath("$.data.title").value("내 채팅방"))
+                .andExpect(jsonPath("$.data.createdAt").isNotEmpty())
+                .andExpect(jsonPath("$.data.updatedAt").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("타인 채팅방과 존재하지 않는 채팅방은 같은 404를 반환한다")
+    void hidesForeignAndMissingChatRooms() throws Exception {
+        Long foreignMemberId = createForeignMember();
+        long foreignRoomId = createRoom(foreignMemberId, "타인 채팅방");
+
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}", foreignRoomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}", Long.MAX_VALUE)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("상세 조회도 인증이 필요하다")
+    void detailRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v1/chat-rooms/1"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName("0 이하의 채팅방 ID는 요청 오류로 처리한다")
+    void rejectsInvalidRoomId() throws Exception {
+        for (long roomId : new long[]{0, -1}) {
+            mvc.perform(get("/api/v1/chat-rooms/{roomId}", roomId)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
     }
 
     private Long createForeignMember() {
