@@ -22,18 +22,19 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
-        "spring.sql.init.mode=always",
-        "spring.sql.init.schema-locations=classpath:db/schema.sql",
         "spring.datasource.url=${AUTH_TEST_DB_URL}",
         "spring.datasource.username=${AUTH_TEST_DB_USERNAME:jilpung}",
         "spring.datasource.password=${AUTH_TEST_DB_PASSWORD:}",
+        "spring.sql.init.mode=always",
         "spring.sql.init.schema-locations=classpath:db/schema.sql"
 })
 @AutoConfigureMockMvc
@@ -331,6 +332,71 @@ class ChatRoomApiTest {
         }
     }
 
+    @Test
+    @DisplayName("채팅방 삭제는 질문·답변을 cascade 삭제하고 타인 데이터를 보존한다")
+    void deletesOwnRoomAndCascadesMessages() throws Exception {
+        Long foreignMemberId = createForeignMember();
+        long ownRoomId = createRoom(memberId, "삭제할 방");
+        long foreignRoomId = createRoom(foreignMemberId, "보존할 방");
+        long ownQuestionId = createUserMessage(ownRoomId, "내 질문");
+        createAssistantMessage(ownRoomId, ownQuestionId, "내 답변");
+        createUserMessage(foreignRoomId, "타인 질문");
+
+        mvc.perform(delete("/api/v1/chat-rooms/{roomId}", ownRoomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_room WHERE room_id = ?", Long.class, ownRoomId))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, ownRoomId))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_room WHERE room_id = ?", Long.class, foreignRoomId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, foreignRoomId))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("타인 채팅방과 존재하지 않는 채팅방 삭제는 같은 404를 반환한다")
+    void hidesForeignAndMissingRoomsOnDelete() throws Exception {
+        Long foreignMemberId = createForeignMember();
+        long foreignRoomId = createRoom(foreignMemberId, "타인 방");
+
+        mvc.perform(delete("/api/v1/chat-rooms/{roomId}", foreignRoomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+        mvc.perform(delete("/api/v1/chat-rooms/{roomId}", Long.MAX_VALUE)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_room WHERE room_id = ?", Long.class, foreignRoomId))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("채팅방 삭제도 인증이 필요하다")
+    void deleteRequiresAuthentication() throws Exception {
+        long roomId = createRoom(memberId, "남아 있어야 하는 방");
+        mvc.perform(delete("/api/v1/chat-rooms/{roomId}", roomId))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_room WHERE room_id = ?", Long.class, roomId))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("0 이하의 채팅방 ID 삭제는 요청 오류를 반환한다")
+    void rejectsInvalidRoomIdOnDelete() throws Exception {
+        for (long roomId : new long[]{0, -1}) {
+            mvc.perform(delete("/api/v1/chat-rooms/{roomId}", roomId)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+    }
+
     private Long createForeignMember() {
         foreignEmail = "chat-room-foreign-" + UUID.randomUUID() + "@example.com";
         Member member = Member.create(foreignEmail, "test-password-hash");
@@ -344,6 +410,25 @@ class ChatRoomApiTest {
                 Long.class,
                 ownerId,
                 title
+        );
+    }
+
+    private long createUserMessage(long roomId, String content) {
+        return jdbc.queryForObject(
+                "INSERT INTO chat_message (room_id, message_role, content) VALUES (?, 'USER', ?) RETURNING message_id",
+                Long.class,
+                roomId,
+                content
+        );
+    }
+
+    private void createAssistantMessage(long roomId, long replyToMessageId, String content) {
+        jdbc.update(
+                "INSERT INTO chat_message (room_id, reply_to_message_id, message_role, content) " +
+                        "VALUES (?, ?, 'ASSISTANT', ?)",
+                roomId,
+                replyToMessageId,
+                content
         );
     }
 }

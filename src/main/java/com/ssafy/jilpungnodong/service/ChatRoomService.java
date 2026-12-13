@@ -55,6 +55,16 @@ public class ChatRoomService {
         return ChatRoomResponse.from(updated);
     }
 
+    @Transactional
+    public void delete(Long memberId, long roomId) {
+        if (roomId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (chatRoomMapper.deleteByIdAndMemberId(roomId, memberId) == 0) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+        }
+    }
+
     @Transactional(readOnly = true)
     public ChatRoomPageResponse list(Long memberId, long page, int size) {
         if (page < 0 || size < 1 || size > 100) {

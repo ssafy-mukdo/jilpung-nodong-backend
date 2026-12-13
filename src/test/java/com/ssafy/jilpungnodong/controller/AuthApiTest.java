@@ -35,11 +35,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
-        "spring.sql.init.mode=always",
-        "spring.sql.init.schema-locations=classpath:db/schema.sql",
         "spring.datasource.url=${AUTH_TEST_DB_URL}",
         "spring.datasource.username=${AUTH_TEST_DB_USERNAME:auth_test}",
-        "spring.datasource.password=${AUTH_TEST_DB_PASSWORD:}"
+        "spring.datasource.password=${AUTH_TEST_DB_PASSWORD:}",
+        "spring.sql.init.mode=always",
+        "spring.sql.init.schema-locations=classpath:db/schema.sql"
 })
 @AutoConfigureMockMvc
 @Import(AuthApiTest.AdminProbe.class)
