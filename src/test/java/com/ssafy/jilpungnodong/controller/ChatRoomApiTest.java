@@ -1,11 +1,19 @@
 package com.ssafy.jilpungnodong.controller;
 
 import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 
 import com.ssafy.jilpungnodong.entity.Member;
+import com.ssafy.jilpungnodong.exception.BusinessException;
+import com.ssafy.jilpungnodong.exception.ErrorCode;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
+import com.ssafy.jilpungnodong.service.ChatMessageService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,6 +30,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -46,6 +55,7 @@ class ChatRoomApiTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MemberMapper members;
     @Autowired JwtTokenProvider tokenProvider;
+    @Autowired ChatMessageService chatMessageService;
 
     private String email;
     private Long memberId;
@@ -383,6 +393,145 @@ class ChatRoomApiTest {
     }
 
     @Test
+    @DisplayName("내부 Assistant 답변은 USER 질문에만 연결하고 sources 배열을 저장한다")
+    void createsAssistantMessageForUserQuestion() throws Exception {
+        long roomId = createRoom(memberId, "답변 방");
+        long questionId = createUserMessage(roomId, "추천해줘");
+        jdbc.update("UPDATE chat_room SET updated_at = TIMESTAMPTZ '2020-01-01 00:00:00+00' WHERE room_id = ?", roomId);
+        JsonNode sources = json.readTree("[{\"title\":\"메뉴\",\"url\":\"https://example.com\"}]");
+
+        var response = chatMessageService.createAssistantMessage(memberId, roomId, questionId, "김치찌개를 추천해요.", sources);
+
+        assertThat(response.messageRole().name()).isEqualTo("ASSISTANT");
+        assertThat(response.roomId()).isEqualTo(roomId);
+        assertThat(response.replyToMessageId()).isEqualTo(questionId);
+        assertThat(response.sources().isArray()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT message_role FROM chat_message WHERE message_id = ?", String.class,
+                response.messageId())).isEqualTo("ASSISTANT");
+        assertThat(jdbc.queryForObject("SELECT reply_to_message_id FROM chat_message WHERE message_id = ?", Long.class,
+                response.messageId())).isEqualTo(questionId);
+        assertThat(jdbc.queryForObject("SELECT sources::text FROM chat_message WHERE message_id = ?", String.class,
+                response.messageId())).contains("\"title\": \"메뉴\"");
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM chat_room WHERE room_id = ?", java.time.OffsetDateTime.class, roomId))
+                .isAfter(java.time.OffsetDateTime.parse("2020-01-01T00:00:00Z"));
+
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[1].messageRole").value("ASSISTANT"))
+                .andExpect(jsonPath("$.data.content[1].replyToMessageId").value(questionId))
+                .andExpect(jsonPath("$.data.content[1].sources").isArray())
+                .andExpect(jsonPath("$.data.content[1].sources[0].title").value("메뉴"));
+    }
+
+    @Test
+    @DisplayName("Assistant 저장은 잘못된 ID·본문·출처를 거절한다")
+    void validatesAssistantMessageArguments() throws Exception {
+        long roomId = createRoom(memberId, "답변 검증 방");
+        long questionId = createUserMessage(roomId, "질문");
+        JsonNode validSources = json.createArrayNode();
+
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, 0, questionId, "답변", validSources),
+                ErrorCode.VALIDATION_ERROR);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, 0, "답변", validSources),
+                ErrorCode.VALIDATION_ERROR);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, questionId, null, validSources),
+                ErrorCode.VALIDATION_ERROR);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, questionId, " \n\t", validSources),
+                ErrorCode.VALIDATION_ERROR);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, questionId, "답변", null),
+                ErrorCode.VALIDATION_ERROR);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(
+                memberId, roomId, questionId, "답변", json.createObjectNode()), ErrorCode.VALIDATION_ERROR);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ? AND message_role = 'ASSISTANT'",
+                Long.class, roomId)).isZero();
+    }
+
+    @Test
+    @DisplayName("Assistant 저장은 본인 방과 같은 방의 USER 질문만 허용한다")
+    void validatesAssistantReplyTarget() throws Exception {
+        long roomId = createRoom(memberId, "답변 대상 방");
+        long questionId = createUserMessage(roomId, "내 질문");
+        long otherRoomId = createRoom(memberId, "다른 방");
+        long otherQuestionId = createUserMessage(otherRoomId, "다른 방 질문");
+        long answerId = createAssistantMessageWithSources(roomId, questionId, "이미 존재하는 답변", "[]");
+        Long foreignMemberId = createForeignMember();
+        long foreignRoomId = createRoom(foreignMemberId, "타인 방");
+        long foreignQuestionId = createUserMessage(foreignRoomId, "타인 질문");
+
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, otherQuestionId,
+                "답변", json.createArrayNode()), ErrorCode.INVALID_REPLY_MESSAGE);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, Long.MAX_VALUE,
+                "답변", json.createArrayNode()), ErrorCode.INVALID_REPLY_MESSAGE);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, answerId,
+                "답변", json.createArrayNode()), ErrorCode.INVALID_REPLY_MESSAGE);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, foreignQuestionId,
+                "답변", json.createArrayNode()), ErrorCode.INVALID_REPLY_MESSAGE);
+        assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, foreignRoomId, foreignQuestionId,
+                "답변", json.createArrayNode()), ErrorCode.CHAT_ROOM_NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ? AND message_role = 'ASSISTANT'",
+                Long.class, roomId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("질문당 답변은 하나만 허용하고 중복은 409로 처리한다")
+    void rejectsSecondAssistantAnswer() throws Exception {
+        long roomId = createRoom(memberId, "중복 답변 방");
+        long questionId = createUserMessage(roomId, "질문");
+        chatMessageService.createAssistantMessage(memberId, roomId, questionId, "첫 답변", json.createArrayNode());
+
+        assertServiceError(() -> chatMessageService.createAssistantMessage(
+                memberId, roomId, questionId, "두 번째 답변", json.createArrayNode()),
+                ErrorCode.CHAT_MESSAGE_ALREADY_ANSWERED);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE reply_to_message_id = ?",
+                Long.class, questionId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("동시에 저장한 Assistant 답변도 질문당 하나만 성공한다")
+    void allowsOnlyOneConcurrentAssistantAnswer() throws Exception {
+        long roomId = createRoom(memberId, "동시 답변 방");
+        long questionId = createUserMessage(roomId, "동시 질문");
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> createAnswerAfter(start, roomId, questionId, "답변 1"));
+            var second = executor.submit(() -> createAnswerAfter(start, roomId, questionId, "답변 2"));
+            start.countDown();
+            ErrorCode firstError = first.get(10, TimeUnit.SECONDS);
+            ErrorCode secondError = second.get(10, TimeUnit.SECONDS);
+
+            assertThat(java.util.stream.Stream.of(firstError, secondError).filter(java.util.Objects::isNull).count())
+                    .isEqualTo(1);
+            assertThat(java.util.stream.Stream.of(firstError, secondError)
+                    .filter(error -> error == ErrorCode.CHAT_MESSAGE_ALREADY_ANSWERED).count()).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE reply_to_message_id = ?",
+                Long.class, questionId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Assistant insert 실패 시 방 시각 touch가 롤백된다")
+    void rollsBackRoomTouchWhenAssistantInsertFails() throws Exception {
+        long roomId = createRoom(memberId, "답변 롤백 방");
+        long questionId = createUserMessage(roomId, "질문");
+        jdbc.update("UPDATE chat_room SET updated_at = TIMESTAMPTZ '2020-01-01 00:00:00+00' WHERE room_id = ?", roomId);
+        java.time.OffsetDateTime before = jdbc.queryForObject(
+                "SELECT updated_at FROM chat_room WHERE room_id = ?", java.time.OffsetDateTime.class, roomId);
+
+        assertThatThrownBy(() -> chatMessageService.createAssistantMessage(memberId, roomId, questionId,
+                "invalid" + Character.toString(0) + "content", json.createArrayNode())).isInstanceOf(RuntimeException.class);
+
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM chat_room WHERE room_id = ?", java.time.OffsetDateTime.class, roomId))
+                .isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ? AND message_role = 'ASSISTANT'",
+                Long.class, roomId)).isZero();
+    }
+
+    @Test
     @DisplayName("페이지·사이즈가 유효하지 않으면 목록 조회를 거절한다")
     void validatesPagination() throws Exception {
         for (String query : new String[]{"page=-1", "size=0", "size=101", "page=9223372036854775807&size=100"}) {
@@ -613,6 +762,24 @@ class ChatRoomApiTest {
         Member member = Member.create(foreignEmail, "test-password-hash");
         members.insert(member);
         return member.getMemberId();
+    }
+
+    private ErrorCode createAnswerAfter(CountDownLatch start, long roomId, long questionId, String content)
+            throws InterruptedException {
+        start.await();
+        try {
+            chatMessageService.createAssistantMessage(memberId, roomId, questionId, content, json.createArrayNode());
+            return null;
+        } catch (BusinessException exception) {
+            return exception.getErrorCode();
+        }
+    }
+
+    private void assertServiceError(Runnable invocation, ErrorCode expectedErrorCode) {
+        assertThatThrownBy(invocation::run)
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(((BusinessException) exception).getErrorCode())
+                        .isEqualTo(expectedErrorCode));
     }
 
     private long createRoom(Long ownerId, String title) {
