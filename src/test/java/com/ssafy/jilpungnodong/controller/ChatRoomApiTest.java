@@ -172,6 +172,88 @@ class ChatRoomApiTest {
     }
 
     @Test
+    @DisplayName("메시지는 생성시각과 ID 오름차순으로 페이징하고 sources 배열을 반환한다")
+    void listsMessagesInStableOrderWithJsonSources() throws Exception {
+        long roomId = createRoom(memberId, "메시지 방");
+        long first = createUserMessage(roomId, "첫 질문");
+        long second = createAssistantMessageWithSources(roomId, first, "첫 답변", "[{\"title\":\"근거\"}]");
+        long third = createUserMessage(roomId, "두 번째 질문");
+        jdbc.update("UPDATE chat_message SET created_at = TIMESTAMPTZ '2026-01-01 00:00:00+00' WHERE room_id = ?", roomId);
+
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages?page=0&size=2", roomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(2))
+                .andExpect(jsonPath("$.data.totalElements").value(3))
+                .andExpect(jsonPath("$.data.totalPages").value(2))
+                .andExpect(jsonPath("$.data.content[0].messageId").value(first))
+                .andExpect(jsonPath("$.data.content[1].messageId").value(second))
+                .andExpect(jsonPath("$.data.content[1].sources[0].title").value("근거"))
+                .andExpect(jsonPath("$.data.content[1].sources").isArray())
+                .andExpect(jsonPath("$.data.content[0].sources").isArray());
+
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages?page=1&size=2", roomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].messageId").value(third));
+    }
+
+    @Test
+    @DisplayName("메시지가 없으면 빈 페이지를 반환한다")
+    void returnsEmptyMessagePage() throws Exception {
+        long roomId = createRoom(memberId, "빈 메시지 방");
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.totalPages").value(0))
+                .andExpect(jsonPath("$.data.content.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("타인 방과 없는 방의 메시지 조회는 같은 404를 반환한다")
+    void hidesForeignAndMissingRoomsOnMessageList() throws Exception {
+        Long foreignMemberId = createForeignMember();
+        long foreignRoomId = createRoom(foreignMemberId, "타인 메시지 방");
+        for (long roomId : new long[]{foreignRoomId, Long.MAX_VALUE}) {
+            mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+        }
+    }
+
+    @Test
+    @DisplayName("메시지 목록은 인증이 필요하다")
+    void messageListRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v1/chat-rooms/1/messages"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName("메시지 조회는 잘못된 방 ID와 페이지 값을 거절한다")
+    void validatesMessageListParameters() throws Exception {
+        long roomId = createRoom(memberId, "검증 방");
+        for (long invalidRoomId : new long[]{0, -1}) {
+            mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", invalidRoomId)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+        for (String query : new String[]{"page=-1", "size=0", "size=101", "page=9223372036854775807&size=100"}) {
+            mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages?" + query, roomId)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+    }
+
+    @Test
     @DisplayName("페이지·사이즈가 유효하지 않으면 목록 조회를 거절한다")
     void validatesPagination() throws Exception {
         for (String query : new String[]{"page=-1", "size=0", "size=101", "page=9223372036854775807&size=100"}) {
@@ -423,12 +505,18 @@ class ChatRoomApiTest {
     }
 
     private void createAssistantMessage(long roomId, long replyToMessageId, String content) {
-        jdbc.update(
-                "INSERT INTO chat_message (room_id, reply_to_message_id, message_role, content) " +
-                        "VALUES (?, ?, 'ASSISTANT', ?)",
+        createAssistantMessageWithSources(roomId, replyToMessageId, content, "[]");
+    }
+
+    private long createAssistantMessageWithSources(long roomId, long replyToMessageId, String content, String sources) {
+        return jdbc.queryForObject(
+                "INSERT INTO chat_message (room_id, reply_to_message_id, message_role, content, sources) " +
+                        "VALUES (?, ?, 'ASSISTANT', ?, ?::jsonb) RETURNING message_id",
+                Long.class,
                 roomId,
                 replyToMessageId,
-                content
+                content,
+                sources
         );
     }
 }

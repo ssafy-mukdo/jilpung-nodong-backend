@@ -1,0 +1,63 @@
+package com.ssafy.jilpungnodong.service;
+
+import java.util.List;
+
+import com.ssafy.jilpungnodong.dto.chat.ChatMessagePageResponse;
+import com.ssafy.jilpungnodong.dto.chat.ChatMessageResponse;
+import com.ssafy.jilpungnodong.entity.ChatMessage;
+import com.ssafy.jilpungnodong.exception.BusinessException;
+import com.ssafy.jilpungnodong.exception.ErrorCode;
+import com.ssafy.jilpungnodong.mapper.ChatMessageMapper;
+import com.ssafy.jilpungnodong.mapper.ChatRoomMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Service
+@RequiredArgsConstructor
+public class ChatMessageService {
+
+    private final ChatRoomMapper chatRoomMapper;
+    private final ChatMessageMapper chatMessageMapper;
+    private final ObjectMapper objectMapper;
+
+    @Transactional(readOnly = true)
+    public ChatMessagePageResponse list(Long memberId, long roomId, long page, int size) {
+        if (roomId <= 0 || page < 0 || size < 1 || size > 100) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (chatRoomMapper.findByIdAndMemberId(roomId, memberId) == null) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+        }
+
+        final long offset;
+        try {
+            offset = Math.multiplyExact(page, (long) size);
+        } catch (ArithmeticException exception) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        List<ChatMessageResponse> content = chatMessageMapper.findPageByRoomId(roomId, size, offset)
+                .stream()
+                .map(this::toResponse)
+                .toList();
+        long totalElements = chatMessageMapper.countByRoomId(roomId);
+        long totalPages = totalElements / size + (totalElements % size == 0 ? 0 : 1);
+        return new ChatMessagePageResponse(content, page, size, totalElements, totalPages);
+    }
+
+    private ChatMessageResponse toResponse(ChatMessage message) {
+        try {
+            JsonNode sources = objectMapper.readTree(message.getSources());
+            if (sources == null || !sources.isArray()) {
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR);
+            }
+            return ChatMessageResponse.from(message, sources);
+        } catch (JacksonException exception) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR);
+        }
+    }
+}
