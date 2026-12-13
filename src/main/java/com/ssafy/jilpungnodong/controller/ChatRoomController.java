@@ -3,6 +3,7 @@ package com.ssafy.jilpungnodong.controller;
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomPageResponse;
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatRoomRequest;
+import com.ssafy.jilpungnodong.dto.chat.UpdateChatRoomRequest;
 import com.ssafy.jilpungnodong.response.ApiResponse;
 import com.ssafy.jilpungnodong.security.CurrentMember;
 import com.ssafy.jilpungnodong.service.ChatRoomService;
@@ -11,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -49,5 +51,14 @@ public class ChatRoomController {
             @PathVariable long roomId
     ) {
         return ApiResponse.ok(chatRoomService.get(member.memberId(), roomId));
+    }
+
+    @PatchMapping("/{roomId}")
+    public ApiResponse<ChatRoomResponse> update(
+            @AuthenticationPrincipal CurrentMember member,
+            @PathVariable long roomId,
+            @Valid @RequestBody UpdateChatRoomRequest request
+    ) {
+        return ApiResponse.ok(chatRoomService.update(member.memberId(), roomId, request));
     }
 }

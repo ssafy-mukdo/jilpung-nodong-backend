@@ -5,6 +5,7 @@ import java.util.List;
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomPageResponse;
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatRoomRequest;
+import com.ssafy.jilpungnodong.dto.chat.UpdateChatRoomRequest;
 import com.ssafy.jilpungnodong.entity.ChatRoom;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
@@ -23,18 +24,35 @@ public class ChatRoomService {
 
     @Transactional
     public ChatRoomResponse create(Long memberId, CreateChatRoomRequest request) {
-        String title = request.title() == null ? null : request.title().strip();
-        if (title == null || title.isEmpty() || title.length() > MAX_TITLE_LENGTH) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-        }
+        String title = normalizeTitle(request.title());
 
         ChatRoom chatRoom = ChatRoom.create(memberId, title);
         chatRoomMapper.insert(chatRoom);
+
         ChatRoom created = chatRoomMapper.findById(chatRoom.getRoomId());
         if (created == null) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR);
         }
         return ChatRoomResponse.from(created);
+    }
+
+    @Transactional
+    public ChatRoomResponse update(Long memberId, long roomId, UpdateChatRoomRequest request) {
+        if (roomId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        String title = normalizeTitle(request.title());
+        int updatedRows = chatRoomMapper.updateTitle(roomId, memberId, title);
+        if (updatedRows == 0) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+        }
+
+        ChatRoom updated = chatRoomMapper.findByIdAndMemberId(roomId, memberId);
+        if (updated == null) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+        }
+        return ChatRoomResponse.from(updated);
     }
 
     @Transactional(readOnly = true)
@@ -70,5 +88,13 @@ public class ChatRoomService {
             throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
         }
         return ChatRoomResponse.from(chatRoom);
+    }
+
+    private String normalizeTitle(String title) {
+        String normalized = title == null ? null : title.strip();
+        if (normalized == null || normalized.isEmpty() || normalized.length() > MAX_TITLE_LENGTH) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        return normalized;
     }
 }

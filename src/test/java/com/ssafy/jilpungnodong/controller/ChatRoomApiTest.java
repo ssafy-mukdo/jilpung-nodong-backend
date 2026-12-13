@@ -1,5 +1,6 @@
 package com.ssafy.jilpungnodong.controller;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import com.ssafy.jilpungnodong.entity.Member;
@@ -23,6 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -232,6 +234,98 @@ class ChatRoomApiTest {
         for (long roomId : new long[]{0, -1}) {
             mvc.perform(get("/api/v1/chat-rooms/{roomId}", roomId)
                             .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+    }
+
+    @Test
+    @DisplayName("회원은 본인 채팅방 제목을 수정하고 생성 시각은 유지한다")
+    void updatesOwnChatRoomTitle() throws Exception {
+        long roomId = createRoom(memberId, "기존 제목");
+        MvcResult before = mvc.perform(get("/api/v1/chat-rooms/{roomId}", roomId)
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String createdAt = json.readTree(before.getResponse().getContentAsString())
+                .get("data").get("createdAt").asString();
+        jdbc.update("UPDATE chat_room SET updated_at = TIMESTAMPTZ '2020-01-01 00:00:00+00' WHERE room_id = ?", roomId);
+
+        MvcResult result = mvc.perform(patch("/api/v1/chat-rooms/{roomId}", roomId)
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of("title", "  새 제목  "))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.title").value("새 제목"))
+                .andReturn();
+        JsonNode updated = json.readTree(result.getResponse().getContentAsString()).get("data");
+        assertThat(updated.get("createdAt").asString()).isEqualTo(createdAt);
+        assertThat(Instant.parse(updated.get("updatedAt").asString()))
+                .isAfter(Instant.parse("2020-01-01T00:00:00Z"));
+        assertThat(jdbc.queryForObject("SELECT title FROM chat_room WHERE room_id = ?", String.class, roomId))
+                .isEqualTo("새 제목");
+    }
+
+    @Test
+    @DisplayName("타인 또는 존재하지 않는 채팅방 제목 수정은 같은 404를 반환한다")
+    void hidesForeignAndMissingRoomsOnUpdate() throws Exception {
+        Long foreignMemberId = createForeignMember();
+        long foreignRoomId = createRoom(foreignMemberId, "타인 제목");
+        String request = "{\"title\":\"새 제목\"}";
+
+        mvc.perform(patch("/api/v1/chat-rooms/{roomId}", foreignRoomId)
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+        mvc.perform(patch("/api/v1/chat-rooms/{roomId}", Long.MAX_VALUE)
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+        assertThat(jdbc.queryForObject("SELECT title FROM chat_room WHERE room_id = ?", String.class, foreignRoomId))
+                .isEqualTo("타인 제목");
+    }
+
+    @Test
+    @DisplayName("제목 수정도 인증이 필요하다")
+    void updateRequiresAuthentication() throws Exception {
+        long roomId = createRoom(memberId, "기존 제목");
+        mvc.perform(patch("/api/v1/chat-rooms/{roomId}", roomId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"새 제목\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+        assertThat(jdbc.queryForObject("SELECT title FROM chat_room WHERE room_id = ?", String.class, roomId))
+                .isEqualTo("기존 제목");
+    }
+
+    @Test
+    @DisplayName("제목 수정은 공백이나 100자를 넘는 제목을 거절한다")
+    void validatesUpdatedTitle() throws Exception {
+        long roomId = createRoom(memberId, "기존 제목");
+        for (String title : new String[]{"   ", "a".repeat(101)}) {
+            mvc.perform(patch("/api/v1/chat-rooms/{roomId}", roomId)
+                            .header("Authorization", "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(java.util.Map.of("title", title))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+        assertThat(jdbc.queryForObject("SELECT title FROM chat_room WHERE room_id = ?", String.class, roomId))
+                .isEqualTo("기존 제목");
+    }
+
+    @Test
+    @DisplayName("0 이하의 채팅방 ID로 제목을 수정하면 요청 오류를 반환한다")
+    void rejectsInvalidRoomIdOnUpdate() throws Exception {
+        for (long roomId : new long[]{0, -1}) {
+            mvc.perform(patch("/api/v1/chat-rooms/{roomId}", roomId)
+                            .header("Authorization", "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"title\":\"새 제목\"}"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
         }

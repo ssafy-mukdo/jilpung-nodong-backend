@@ -15,6 +15,12 @@ public interface ChatRoomMapper {
 
     ChatRoom findByIdAndMemberId(@Param("roomId") Long roomId, @Param("memberId") Long memberId);
 
+    int updateTitle(
+            @Param("roomId") Long roomId,
+            @Param("memberId") Long memberId,
+            @Param("title") String title
+    );
+
     List<ChatRoom> findPageByMemberId(
             @Param("memberId") Long memberId,
             @Param("size") int size,
