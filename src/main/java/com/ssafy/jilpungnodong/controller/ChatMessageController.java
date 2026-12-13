@@ -1,11 +1,16 @@
 package com.ssafy.jilpungnodong.controller;
 
 import com.ssafy.jilpungnodong.dto.chat.ChatMessagePageResponse;
+import com.ssafy.jilpungnodong.dto.chat.ChatMessageResponse;
+import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
 import com.ssafy.jilpungnodong.response.ApiResponse;
 import com.ssafy.jilpungnodong.security.CurrentMember;
 import com.ssafy.jilpungnodong.service.ChatMessageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,5 +32,15 @@ public class ChatMessageController {
             @RequestParam(defaultValue = "20") int size
     ) {
         return ApiResponse.ok(chatMessageService.list(member.memberId(), roomId, page, size));
+    }
+
+    @PostMapping
+    public ResponseEntity<ApiResponse<ChatMessageResponse>> createUserMessage(
+            @AuthenticationPrincipal CurrentMember member,
+            @PathVariable long roomId,
+            @RequestBody CreateChatMessageRequest request
+    ) {
+        return ResponseEntity.status(201)
+                .body(ApiResponse.ok(chatMessageService.createUserMessage(member.memberId(), roomId, request)));
     }
 }

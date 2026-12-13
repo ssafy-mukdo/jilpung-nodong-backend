@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ssafy.jilpungnodong.mapper.ChatMessageMapper">
+    <insert id="insert" useGeneratedKeys="true" keyProperty="messageId" keyColumn="message_id">
+        INSERT INTO chat_message (room_id, reply_to_message_id, message_role, content, sources)
+        VALUES (#{roomId}, #{replyToMessageId}, #{messageRole}, #{content}, CAST(#{sources} AS jsonb))
+    </insert>
+    <select id="findById" resultType="com.ssafy.jilpungnodong.entity.ChatMessage">
+        SELECT message_id, room_id, reply_to_message_id, message_role, content, sources, created_at
+        FROM chat_message
+        WHERE message_id = #{messageId}
+    </select>
     <select id="findPageByRoomId" resultType="com.ssafy.jilpungnodong.entity.ChatMessage">
         SELECT message_id, room_id, reply_to_message_id, message_role, content, sources, created_at
         FROM chat_message

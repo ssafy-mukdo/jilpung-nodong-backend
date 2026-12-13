@@ -9,6 +9,10 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface ChatMessageMapper {
 
+    int insert(ChatMessage message);
+
+    ChatMessage findById(@Param("messageId") Long messageId);
+
     List<ChatMessage> findPageByRoomId(
             @Param("roomId") Long roomId,
             @Param("size") int size,

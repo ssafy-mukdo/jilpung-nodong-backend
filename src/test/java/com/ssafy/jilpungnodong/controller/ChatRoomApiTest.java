@@ -254,6 +254,135 @@ class ChatRoomApiTest {
     }
 
     @Test
+    @DisplayName("사용자 질문을 고정 USER 역할로 저장하고 방 갱신 시각을 수정한다")
+    void createsUserMessageAndTouchesRoom() throws Exception {
+        long roomId = createRoom(memberId, "질문 방");
+        jdbc.update("UPDATE chat_room SET updated_at = TIMESTAMPTZ '2020-01-01 00:00:00+00' WHERE room_id = ?", roomId);
+        String content = "  점심 메뉴는?\n매운 음식은 빼줘.  ";
+        String request = json.writeValueAsString(java.util.Map.of(
+                "content", content,
+                "messageId", 999,
+                "roomId", 999,
+                "memberId", 999,
+                "messageRole", "ASSISTANT",
+                "replyToMessageId", 999,
+                "sources", "[{}]"
+        ));
+
+        MvcResult result = mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.messageId").isNumber())
+                .andExpect(jsonPath("$.data.roomId").value(roomId))
+                .andExpect(jsonPath("$.data.replyToMessageId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.messageRole").value("USER"))
+                .andExpect(jsonPath("$.data.content").value(content))
+                .andExpect(jsonPath("$.data.sources").isArray())
+                .andExpect(jsonPath("$.data.sources.length()").value(0))
+                .andExpect(jsonPath("$.data.createdAt").isNotEmpty())
+                .andReturn();
+
+        long messageId = json.readTree(result.getResponse().getContentAsString())
+                .get("data").get("messageId").asLong();
+        assertThat(jdbc.queryForObject("SELECT room_id FROM chat_message WHERE message_id = ?", Long.class, messageId))
+                .isEqualTo(roomId);
+        assertThat(jdbc.queryForObject("SELECT message_role FROM chat_message WHERE message_id = ?", String.class, messageId))
+                .isEqualTo("USER");
+        assertThat(jdbc.queryForObject("SELECT reply_to_message_id FROM chat_message WHERE message_id = ?", Long.class, messageId))
+                .isNull();
+        assertThat(jdbc.queryForObject("SELECT content FROM chat_message WHERE message_id = ?", String.class, messageId))
+                .isEqualTo(content);
+        assertThat(jdbc.queryForObject("SELECT sources::text FROM chat_message WHERE message_id = ?", String.class, messageId))
+                .isEqualTo("[]");
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM chat_room WHERE room_id = ?", java.time.OffsetDateTime.class, roomId))
+                .isAfter(java.time.OffsetDateTime.parse("2020-01-01T00:00:00Z"));
+    }
+
+    @Test
+    @DisplayName("null·빈 질문은 저장하지 않는다")
+    void rejectsNullOrBlankUserMessage() throws Exception {
+        long roomId = createRoom(memberId, "질문 검증 방");
+        for (String request : new String[]{"{}", "{\"content\":null}", "{\"content\":\"  \\n\\t\"}"}) {
+            mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                            .header("Authorization", "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(request))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, roomId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("타인 방과 없는 방에는 질문을 저장하지 않는다")
+    void hidesForeignAndMissingRoomsOnMessageCreate() throws Exception {
+        Long foreignMemberId = createForeignMember();
+        long foreignRoomId = createRoom(foreignMemberId, "타인 질문 방");
+        String request = "{\"content\":\"질문\"}";
+        for (long roomId : new long[]{foreignRoomId, Long.MAX_VALUE}) {
+            mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                            .header("Authorization", "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(request))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, foreignRoomId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("질문 저장은 인증이 필요하다")
+    void messageCreateRequiresAuthentication() throws Exception {
+        long roomId = createRoom(memberId, "인증 질문 방");
+        mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"질문\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, roomId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("0 이하의 방 ID는 질문 저장 요청 오류로 처리한다")
+    void rejectsInvalidRoomIdOnMessageCreate() throws Exception {
+        for (long roomId : new long[]{0, -1}) {
+            mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                            .header("Authorization", "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"content\":\"질문\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+    }
+
+    @Test
+    @DisplayName("질문 저장 실패 시 방 시각 갱신도 롤백한다")
+    void rollsBackRoomTouchWhenMessageInsertFails() throws Exception {
+        long roomId = createRoom(memberId, "질문 롤백 방");
+        jdbc.update("UPDATE chat_room SET updated_at = TIMESTAMPTZ '2020-01-01 00:00:00+00' WHERE room_id = ?", roomId);
+        java.time.OffsetDateTime before = jdbc.queryForObject(
+                "SELECT updated_at FROM chat_room WHERE room_id = ?", java.time.OffsetDateTime.class, roomId);
+
+        mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of(
+                                "content", "invalid" + Character.toString(0) + "content"))))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_ERROR"));
+
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM chat_room WHERE room_id = ?", java.time.OffsetDateTime.class, roomId))
+                .isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, roomId))
+                .isZero();
+    }
+
+    @Test
     @DisplayName("페이지·사이즈가 유효하지 않으면 목록 조회를 거절한다")
     void validatesPagination() throws Exception {
         for (String query : new String[]{"page=-1", "size=0", "size=101", "page=9223372036854775807&size=100"}) {

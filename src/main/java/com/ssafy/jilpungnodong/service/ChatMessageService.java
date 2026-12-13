@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.ssafy.jilpungnodong.dto.chat.ChatMessagePageResponse;
 import com.ssafy.jilpungnodong.dto.chat.ChatMessageResponse;
+import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
 import com.ssafy.jilpungnodong.entity.ChatMessage;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
@@ -23,6 +24,27 @@ public class ChatMessageService {
     private final ChatRoomMapper chatRoomMapper;
     private final ChatMessageMapper chatMessageMapper;
     private final ObjectMapper objectMapper;
+
+    @Transactional
+    public ChatMessageResponse createUserMessage(Long memberId, long roomId, CreateChatMessageRequest request) {
+        if (roomId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (request == null || request.content() == null || request.content().isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (chatRoomMapper.touchByIdAndMemberId(roomId, memberId) == 0) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+        }
+
+        ChatMessage message = ChatMessage.createUser(roomId, request.content());
+        chatMessageMapper.insert(message);
+        ChatMessage saved = chatMessageMapper.findById(message.getMessageId());
+        if (saved == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR);
+        }
+        return toResponse(saved);
+    }
 
     @Transactional(readOnly = true)
     public ChatMessagePageResponse list(Long memberId, long roomId, long page, int size) {

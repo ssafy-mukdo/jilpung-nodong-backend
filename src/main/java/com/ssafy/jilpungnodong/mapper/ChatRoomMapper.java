@@ -30,4 +30,6 @@ public interface ChatRoomMapper {
     );
 
     long countByMemberId(@Param("memberId") Long memberId);
+
+    int touchByIdAndMemberId(@Param("roomId") Long roomId, @Param("memberId") Long memberId);
 }
