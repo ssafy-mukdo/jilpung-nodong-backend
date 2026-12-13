@@ -1,8 +1,11 @@
 package com.ssafy.jilpungnodong.service;
 
 import java.util.List;
+import java.util.Base64;
+import java.time.Instant;
 
-import com.ssafy.jilpungnodong.dto.chat.ChatMessagePageResponse;
+import com.ssafy.jilpungnodong.dto.chat.ChatMessageCursor;
+import com.ssafy.jilpungnodong.dto.chat.ChatMessageCursorResponse;
 import com.ssafy.jilpungnodong.dto.chat.ChatMessageResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
 import com.ssafy.jilpungnodong.entity.ChatMessage;
@@ -22,6 +25,9 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @RequiredArgsConstructor
 public class ChatMessageService {
+
+    private static final Instant MIN_CURSOR_TIME = Instant.parse("0001-01-01T00:00:00Z");
+    private static final Instant MAX_CURSOR_TIME = Instant.parse("9999-12-31T23:59:59Z");
 
     private final ChatRoomMapper chatRoomMapper;
     private final ChatMessageMapper chatMessageMapper;
@@ -79,28 +85,61 @@ public class ChatMessageService {
     }
 
     @Transactional(readOnly = true)
-    public ChatMessagePageResponse list(Long memberId, long roomId, long page, int size) {
-        if (roomId <= 0 || page < 0 || size < 1 || size > 100) {
+    public ChatMessageCursorResponse list(Long memberId, long roomId, String cursor, int size) {
+        if (roomId <= 0 || size < 1 || size > 100 || (cursor != null && cursor.isEmpty())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         if (chatRoomMapper.findByIdAndMemberId(roomId, memberId) == null) {
             throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
         }
 
-        final long offset;
-        try {
-            offset = Math.multiplyExact(page, (long) size);
-        } catch (ArithmeticException exception) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        ChatMessageCursor decoded = decodeCursor(cursor);
+        List<ChatMessage> messages = chatMessageMapper.findBeforeCursorByRoomId(
+                roomId,
+                decoded == null ? null : decoded.createdAt(),
+                decoded == null ? null : decoded.messageId(),
+                size + 1);
+        boolean hasNext = messages.size() > size;
+        if (hasNext) {
+            messages = messages.subList(0, size);
         }
-
-        List<ChatMessageResponse> content = chatMessageMapper.findPageByRoomId(roomId, size, offset)
+        List<ChatMessageResponse> content = messages
                 .stream()
                 .map(this::toResponse)
                 .toList();
-        long totalElements = chatMessageMapper.countByRoomId(roomId);
-        long totalPages = totalElements / size + (totalElements % size == 0 ? 0 : 1);
-        return new ChatMessagePageResponse(content, page, size, totalElements, totalPages);
+        String nextCursor = hasNext ? encodeCursor(messages.get(messages.size() - 1)) : null;
+        return new ChatMessageCursorResponse(content, hasNext, nextCursor);
+    }
+
+    private ChatMessageCursor decodeCursor(String cursor) {
+        if (cursor == null) {
+            return null;
+        }
+        try {
+            if (cursor.length() > 1024) {
+                throw new IllegalArgumentException("Cursor is too long");
+            }
+            byte[] decoded = Base64.getUrlDecoder().decode(cursor);
+            ChatMessageCursor value = objectMapper.readValue(decoded, ChatMessageCursor.class);
+            if (value == null || value.createdAt() == null || value.messageId() <= 0
+                    || value.createdAt().isBefore(MIN_CURSOR_TIME)
+                    || !value.createdAt().isBefore(MAX_CURSOR_TIME)) {
+                throw new IllegalArgumentException("Invalid cursor fields");
+            }
+            return value;
+        } catch (JacksonException | IllegalArgumentException exception) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    private String encodeCursor(ChatMessage message) {
+        try {
+            byte[] encoded = objectMapper.writeValueAsBytes(
+                    new ChatMessageCursor(message.getCreatedAt(), message.getMessageId()));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(encoded);
+        } catch (JacksonException exception) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR);
+        }
     }
 
     private ChatMessageResponse toResponse(ChatMessage message) {

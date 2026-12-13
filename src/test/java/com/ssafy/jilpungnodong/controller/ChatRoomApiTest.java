@@ -182,7 +182,7 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("메시지는 생성시각과 ID 오름차순으로 페이징하고 sources 배열을 반환한다")
+    @DisplayName("메시지는 최신순 복합 커서로 조회해 동률과 삭제에도 누락 없이 페이지를 이어간다")
     void listsMessagesInStableOrderWithJsonSources() throws Exception {
         long roomId = createRoom(memberId, "메시지 방");
         long first = createUserMessage(roomId, "첫 질문");
@@ -190,24 +190,33 @@ class ChatRoomApiTest {
         long third = createUserMessage(roomId, "두 번째 질문");
         jdbc.update("UPDATE chat_message SET created_at = TIMESTAMPTZ '2026-01-01 00:00:00+00' WHERE room_id = ?", roomId);
 
-        mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages?page=0&size=2", roomId)
+        MvcResult firstPage = mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .param("size", "2")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.page").value(0))
-                .andExpect(jsonPath("$.data.size").value(2))
-                .andExpect(jsonPath("$.data.totalElements").value(3))
-                .andExpect(jsonPath("$.data.totalPages").value(2))
-                .andExpect(jsonPath("$.data.content[0].messageId").value(first))
+                .andExpect(jsonPath("$.data.hasNext").value(true))
+                .andExpect(jsonPath("$.data.nextCursor").isNotEmpty())
+                .andExpect(jsonPath("$.data.content.length()").value(2))
+                .andExpect(jsonPath("$.data.content[0].messageId").value(third))
                 .andExpect(jsonPath("$.data.content[1].messageId").value(second))
                 .andExpect(jsonPath("$.data.content[1].sources[0].title").value("근거"))
                 .andExpect(jsonPath("$.data.content[1].sources").isArray())
-                .andExpect(jsonPath("$.data.content[0].sources").isArray());
+                .andExpect(jsonPath("$.data.content[0].sources").isArray())
+                .andReturn();
+        String cursor = json.readTree(firstPage.getResponse().getContentAsString())
+                .get("data").get("nextCursor").asString();
+        jdbc.update("DELETE FROM chat_message WHERE message_id = ?", second);
+        createUserMessage(roomId, "새 질문");
 
-        mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages?page=1&size=2", roomId)
+        mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .param("cursor", cursor)
+                        .param("size", "2")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hasNext").value(false))
+                .andExpect(jsonPath("$.data.nextCursor").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.data.content.length()").value(1))
-                .andExpect(jsonPath("$.data.content[0].messageId").value(third));
+                .andExpect(jsonPath("$.data.content[0].messageId").value(first));
     }
 
     @Test
@@ -217,10 +226,8 @@ class ChatRoomApiTest {
         mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.page").value(0))
-                .andExpect(jsonPath("$.data.size").value(20))
-                .andExpect(jsonPath("$.data.totalElements").value(0))
-                .andExpect(jsonPath("$.data.totalPages").value(0))
+                .andExpect(jsonPath("$.data.hasNext").value(false))
+                .andExpect(jsonPath("$.data.nextCursor").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.data.content.length()").value(0));
     }
 
@@ -246,7 +253,7 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("메시지 조회는 잘못된 방 ID와 페이지 값을 거절한다")
+    @DisplayName("메시지 조회는 잘못된 방 ID, 커서, 사이즈를 거절한다")
     void validatesMessageListParameters() throws Exception {
         long roomId = createRoom(memberId, "검증 방");
         for (long invalidRoomId : new long[]{0, -1}) {
@@ -255,8 +262,20 @@ class ChatRoomApiTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
         }
-        for (String query : new String[]{"page=-1", "size=0", "size=101", "page=9223372036854775807&size=100"}) {
-            mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages?" + query, roomId)
+        for (String size : new String[]{"0", "101"}) {
+            mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId).param("size", size)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+        String[] invalidCursors = {
+            "", "!", cursorToken("not-json"), cursorToken("null"), cursorToken("{}"),
+            cursorToken("{\"createdAt\":null,\"messageId\":1}"),
+            cursorToken("{\"createdAt\":\"2026-01-01T00:00:00Z\",\"messageId\":0}"),
+            cursorToken("{\"createdAt\":\"10000-01-01T00:00:00Z\",\"messageId\":1}")
+        };
+        for (String cursor : invalidCursors) {
+            mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId).param("cursor", cursor)
                             .header("Authorization", "Bearer " + accessToken))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
@@ -418,10 +437,10 @@ class ChatRoomApiTest {
         mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content[1].messageRole").value("ASSISTANT"))
-                .andExpect(jsonPath("$.data.content[1].replyToMessageId").value(questionId))
-                .andExpect(jsonPath("$.data.content[1].sources").isArray())
-                .andExpect(jsonPath("$.data.content[1].sources[0].title").value("메뉴"));
+                .andExpect(jsonPath("$.data.content[0].messageRole").value("ASSISTANT"))
+                .andExpect(jsonPath("$.data.content[0].replyToMessageId").value(questionId))
+                .andExpect(jsonPath("$.data.content[0].sources").isArray())
+                .andExpect(jsonPath("$.data.content[0].sources[0].title").value("메뉴"));
     }
 
     @Test
@@ -814,5 +833,10 @@ class ChatRoomApiTest {
                 content,
                 sources
         );
+    }
+
+    private String cursorToken(String jsonPayload) {
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(jsonPayload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 }

@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.mapper;
 
 import java.util.List;
+import java.time.Instant;
 
 import com.ssafy.jilpungnodong.entity.ChatMessage;
 import org.apache.ibatis.annotations.Mapper;
@@ -13,11 +14,10 @@ public interface ChatMessageMapper {
 
     ChatMessage findById(@Param("messageId") Long messageId);
 
-    List<ChatMessage> findPageByRoomId(
+    List<ChatMessage> findBeforeCursorByRoomId(
             @Param("roomId") Long roomId,
-            @Param("size") int size,
-            @Param("offset") long offset
+            @Param("createdAt") Instant createdAt,
+            @Param("messageId") Long messageId,
+            @Param("size") int size
     );
-
-    long countByRoomId(@Param("roomId") Long roomId);
 }

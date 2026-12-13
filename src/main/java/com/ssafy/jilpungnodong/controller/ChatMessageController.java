@@ -1,6 +1,6 @@
 package com.ssafy.jilpungnodong.controller;
 
-import com.ssafy.jilpungnodong.dto.chat.ChatMessagePageResponse;
+import com.ssafy.jilpungnodong.dto.chat.ChatMessageCursorResponse;
 import com.ssafy.jilpungnodong.dto.chat.ChatMessageResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
 import com.ssafy.jilpungnodong.response.ApiResponse;
@@ -25,13 +25,13 @@ public class ChatMessageController {
     private final ChatMessageService chatMessageService;
 
     @GetMapping
-    public ApiResponse<ChatMessagePageResponse> list(
+    public ApiResponse<ChatMessageCursorResponse> list(
             @AuthenticationPrincipal CurrentMember member,
             @PathVariable long roomId,
-            @RequestParam(defaultValue = "0") long page,
+            @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ApiResponse.ok(chatMessageService.list(member.memberId(), roomId, page, size));
+        return ApiResponse.ok(chatMessageService.list(member.memberId(), roomId, cursor, size));
     }
 
     @PostMapping
