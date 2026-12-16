@@ -132,10 +132,12 @@ class IngestPropertiesTest {
         assertThat(properties.faqSimilarityThreshold()).isEqualTo(0.9);
         assertThat(properties.caseSimilarityThreshold()).isZero();
 
-        assertThatThrownBy(() -> bind("search", SearchProperties.class, Map.of("search.faq-similarity-threshold", "1.1")))
-                .hasStackTraceContaining("search.faq-similarity-threshold");
-        assertThatThrownBy(() -> bind("search", SearchProperties.class, Map.of("search.case-similarity-threshold", "-0.1")))
-                .hasStackTraceContaining("search.case-similarity-threshold");
+        assertThatThrownBy(
+                () -> bind("search", SearchProperties.class, Map.of("search.faq-similarity-threshold", "1.1"))
+        ).hasStackTraceContaining("search.faq-similarity-threshold");
+        assertThatThrownBy(
+                () -> bind("search", SearchProperties.class, Map.of("search.case-similarity-threshold", "-0.1"))
+        ).hasStackTraceContaining("search.case-similarity-threshold");
     }
 
     @Test
@@ -145,7 +147,8 @@ class IngestPropertiesTest {
                 .hasMessageContaining("search.faq-similarity-threshold");
         assertThatThrownBy(() -> new SearchProperties(0.8, Double.NaN))
                 .hasMessageContaining("search.case-similarity-threshold");
-        assertThatThrownBy(() -> bind("search", SearchProperties.class, Map.of("search.faq-similarity-threshold", "NaN")))
-                .hasStackTraceContaining("search.faq-similarity-threshold");
+        assertThatThrownBy(
+                () -> bind("search", SearchProperties.class, Map.of("search.faq-similarity-threshold", "NaN"))
+        ).hasStackTraceContaining("search.faq-similarity-threshold");
     }
 }

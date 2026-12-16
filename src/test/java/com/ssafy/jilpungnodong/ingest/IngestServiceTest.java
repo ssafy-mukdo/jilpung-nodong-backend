@@ -103,11 +103,30 @@ class IngestServiceTest {
     }
 
     private IngestProperties properties(
-            Path faqFile, Path caseFile, int batchSize, boolean dryRun,
-            Duration batchDelay, Duration cooldown, int cooldownRetries, String searchQuery
+            Path faqFile,
+            Path caseFile,
+            int batchSize,
+            boolean dryRun,
+            Duration batchDelay,
+            Duration cooldown,
+            int cooldownRetries,
+            String searchQuery
     ) {
-        return new IngestProperties(true, faqFile, caseFile, null, dryRun, batchSize, batchDelay,
-                cooldown, cooldownRetries, 3, "test-source", searchQuery, 5);
+        return new IngestProperties(
+                true,
+                faqFile,
+                caseFile,
+                null,
+                dryRun,
+                batchSize,
+                batchDelay,
+                cooldown,
+                cooldownRetries,
+                3,
+                "test-source",
+                searchQuery,
+                5
+        );
     }
 
     private IngestService service(IngestProperties properties) {
@@ -142,7 +161,13 @@ class IngestServiceTest {
         return state(sourceKey, hash, model, present, false);
     }
 
-    private static EmbeddingState state(String sourceKey, String hash, String model, boolean present, boolean reviewed) {
+    private static EmbeddingState state(
+            String sourceKey,
+            String hash,
+            String model,
+            boolean present,
+            boolean reviewed
+    ) {
         EmbeddingState state = BeanUtils.instantiateClass(EmbeddingState.class);
         ReflectionTestUtils.setField(state, "sourceKey", sourceKey);
         ReflectionTestUtils.setField(state, "embeddingInputHash", hash);
@@ -235,7 +260,9 @@ class IngestServiceTest {
         String hash1 = EmbeddingInput.of("제목1", "질문1").sha256();
         String hash2 = EmbeddingInput.of("제목2", "질문2").sha256();
         when(faqMapper.findEmbeddingStates(anyList())).thenReturn(List.of(
-                state("1", hash1, "test-model", true), state("2", hash2, "test-model", true)));
+                state("1", hash1, "test-model", true),
+                state("2", hash2, "test-model", true)
+        ));
         // 첫 행은 실제로 바뀌었고(1건), 둘째 행은 이미 같은 내용이라 바뀐 게 없다(0건).
         when(faqMapper.updateBody(any(Faq.class))).thenReturn(1, 0);
 
@@ -296,7 +323,9 @@ class IngestServiceTest {
     void batchOfOnlyReviewedRowsDoesNothing() throws Exception {
         Path file = writeFaq(faqRow("1", "제목1", "질문1"), faqRow("2", "제목2", "질문2"));
         when(faqMapper.findEmbeddingStates(anyList())).thenReturn(List.of(
-                state("1", "h", "test-model", true, true), state("2", "h", "test-model", true, true)));
+                state("1", "h", "test-model", true, true),
+                state("2", "h", "test-model", true, true)
+        ));
 
         service(properties(file, null, 20, false, Duration.ofMillis(500), COOLDOWN, 2, null)).run(statsSink);
 
@@ -379,9 +408,13 @@ class IngestServiceTest {
     @DisplayName("배치가 실패하면 거기서 멈추고 앞선 배치만 반영된 채 예외를 던진다")
     void stopsAtFailedBatch() throws Exception {
         Path file = writeFaq(
-                faqRow("1", "제목1", "질문1"), faqRow("2", "제목2", "질문2"),
-                faqRow("3", "제목3", "질문3"), faqRow("4", "제목4", "질문4"),
-                faqRow("5", "제목5", "질문5"), faqRow("6", "제목6", "질문6"));
+                faqRow("1", "제목1", "질문1"),
+                faqRow("2", "제목2", "질문2"),
+                faqRow("3", "제목3", "질문3"),
+                faqRow("4", "제목4", "질문4"),
+                faqRow("5", "제목5", "질문5"),
+                faqRow("6", "제목6", "질문6")
+        );
         when(faqMapper.findEmbeddingStates(anyList())).thenReturn(List.of());
         when(embeddingClient.embed(anyList()))
                 .thenReturn(List.of(new float[]{1f, 1f, 1f}, new float[]{1f, 1f, 1f}))
@@ -576,9 +609,12 @@ class IngestServiceTest {
     @DisplayName("isRateLimited: 상태 코드 429 의 SDK 예외만 true, 원인 사슬 안에 있어도 찾아낸다")
     void detectsRateLimit() {
         assertThat(IngestService.isRateLimited(rateLimit("x"))).isTrue();
-        assertThat(IngestService.isRateLimited(new RuntimeException("a", new RuntimeException("b", rateLimit("x"))))).isTrue();
         assertThat(IngestService.isRateLimited(
-                InternalServerException.builder().statusCode(500).headers(Headers.builder().build()).build())).isFalse();
+                new RuntimeException("a", new RuntimeException("b", rateLimit("x")))
+        )).isTrue();
+        assertThat(IngestService.isRateLimited(
+                InternalServerException.builder().statusCode(500).headers(Headers.builder().build()).build()
+        )).isFalse();
         assertThat(IngestService.isRateLimited(new OpenAIIoException("연결 실패"))).isFalse();
         assertThat(IngestService.isRateLimited(new IllegalStateException("429 라고 적혀 있어도 SDK 예외가 아니다"))).isFalse();
     }
@@ -659,7 +695,15 @@ class IngestServiceTest {
     @DisplayName("검색 질문은 공백을 정리해서 한 번 임베딩하고 두 테이블에서 검색한다")
     void searchesWithNormalizedQuery() {
         IngestService service = service(properties(
-                null, null, 20, false, Duration.ZERO, COOLDOWN, 2, "  연차   휴가는　며칠인가요? "));
+                null,
+                null,
+                20,
+                false,
+                Duration.ZERO,
+                COOLDOWN,
+                2,
+                "  연차   휴가는　며칠인가요? "
+        ));
 
         service.run();
 
@@ -716,8 +760,7 @@ class IngestServiceTest {
     @Test
     @DisplayName("describe: 우리가 직접 쓴 IngestException 문구는 그대로 남겨 원인을 알 수 있게 한다")
     void describeKeepsOwnMessages() {
-        String description = IngestService.describe(
-                new IngestException("배치 2 실패로 적재를 중단합니다.", rateLimit(MARKER)));
+        String description = IngestService.describe(new IngestException("배치 2 실패로 적재를 중단합니다.", rateLimit(MARKER)));
 
         assertThat(description).isEqualTo("IngestException: 배치 2 실패로 적재를 중단합니다. <- RateLimitException[status=429]");
         assertThat(IngestService.describe(new IngestException("x".repeat(1000))).length()).isLessThan(400);

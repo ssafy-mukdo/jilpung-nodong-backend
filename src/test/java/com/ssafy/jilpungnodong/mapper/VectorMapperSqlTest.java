@@ -117,8 +117,17 @@ class VectorMapperSqlTest {
         assertThat(sql).contains("faq.source_metadata || EXCLUDED.source_metadata");
         assertThat(placeholders(sql)).isEqualTo(bound.getParameterMappings().size()).isEqualTo(10);
         assertThat(bound.getParameterMappings()).extracting(ParameterMapping::getProperty).containsExactly(
-                "sourceKey", "category", "title", "question", "answer", "sourceMetadata",
-                "embeddingModel", "embeddingInputHash", "embeddingInput", "embedding");
+                "sourceKey",
+                "category",
+                "title",
+                "question",
+                "answer",
+                "sourceMetadata",
+                "embeddingModel",
+                "embeddingInputHash",
+                "embeddingInput",
+                "embedding"
+        );
         assertThat(bound.getParameterMappings().get(9).getTypeHandler()).isInstanceOf(VectorTypeHandler.class);
     }
 
@@ -126,7 +135,19 @@ class VectorMapperSqlTest {
     @DisplayName("상담 사례 upsert: active/excluded_reason 은 SQL 에 없고, (source_name, source_key) 로 충돌을 판단한다")
     void caseUpsertLeavesHumanColumnsAlone() {
         ConsultationCase consultationCase = ConsultationCase.create(
-                "s", "1", "t", "q", "a", LocalDate.of(2020, 1, 1), "d", "{}", "m", "h", "i", new float[]{1f});
+                "s",
+                "1",
+                "t",
+                "q",
+                "a",
+                LocalDate.of(2020, 1, 1),
+                "d",
+                "{}",
+                "m",
+                "h",
+                "i",
+                new float[]{1f}
+        );
 
         BoundSql bound = render(ConsultationCaseMapper.class, "upsert", consultationCase);
         String sql = sql(bound);
@@ -135,17 +156,30 @@ class VectorMapperSqlTest {
                 .doesNotContain("active").doesNotContain("excluded_reason");
         assertThat(placeholders(sql)).isEqualTo(bound.getParameterMappings().size()).isEqualTo(12);
         assertThat(bound.getParameterMappings()).extracting(ParameterMapping::getProperty).containsExactly(
-                "sourceName", "sourceKey", "title", "question", "answer", "answeredAt", "docNo",
-                "sourceMetadata", "embeddingModel", "embeddingInputHash", "embeddingInput", "embedding");
+                "sourceName",
+                "sourceKey",
+                "title",
+                "question",
+                "answer",
+                "answeredAt",
+                "docNo",
+                "sourceMetadata",
+                "embeddingModel",
+                "embeddingInputHash",
+                "embeddingInput",
+                "embedding"
+        );
     }
 
     @Test
     @DisplayName("본문만 갱신하는 SQL 은 임베딩 컬럼을 건드리지 않는다")
     void updateBodyKeepsEmbeddingColumns() {
-        BoundSql faq = render(FaqMapper.class, "updateBody",
-                Faq.createForBodyUpdate("1", "c", "t", "q", "a", "{}"));
-        BoundSql consultationCase = render(ConsultationCaseMapper.class, "updateBody",
-                ConsultationCase.createForBodyUpdate("s", "1", "t", "q", "a", LocalDate.of(2020, 1, 1), "d", "{}"));
+        BoundSql faq = render(FaqMapper.class, "updateBody", Faq.createForBodyUpdate("1", "c", "t", "q", "a", "{}"));
+        BoundSql consultationCase = render(
+                ConsultationCaseMapper.class,
+                "updateBody",
+                ConsultationCase.createForBodyUpdate("s", "1", "t", "q", "a", LocalDate.of(2020, 1, 1), "d", "{}")
+        );
 
         for (BoundSql bound : List.of(faq, consultationCase)) {
             String sql = sql(bound);
@@ -159,10 +193,12 @@ class VectorMapperSqlTest {
     @Test
     @DisplayName("본문 갱신 SQL: 검수된 행과 바뀐 게 없는 행은 WHERE 에서 걸러 영향받은 행이 0건이 되게 한다")
     void updateBodySkipsReviewedAndUnchangedRows() {
-        BoundSql faq = render(FaqMapper.class, "updateBody",
-                Faq.createForBodyUpdate("1", "c", "t", "q", "a", "{}"));
-        BoundSql consultationCase = render(ConsultationCaseMapper.class, "updateBody",
-                ConsultationCase.createForBodyUpdate("s", "1", "t", "q", "a", LocalDate.of(2020, 1, 1), "d", "{}"));
+        BoundSql faq = render(FaqMapper.class, "updateBody", Faq.createForBodyUpdate("1", "c", "t", "q", "a", "{}"));
+        BoundSql consultationCase = render(
+                ConsultationCaseMapper.class,
+                "updateBody",
+                ConsultationCase.createForBodyUpdate("s", "1", "t", "q", "a", LocalDate.of(2020, 1, 1), "d", "{}")
+        );
 
         String faqSql = sql(faq);
         // SET 에는 reviewed_at 이 없고, WHERE 에만 있다.
@@ -171,8 +207,18 @@ class VectorMapperSqlTest {
                 .contains("OR NOT (source_metadata @> CAST(? AS jsonb))");
         // SET 5개 + WHERE(키 1개 + 비교 값 4개 + 메타데이터 1개)
         assertThat(faq.getParameterMappings()).extracting(ParameterMapping::getProperty).containsExactly(
-                "category", "title", "question", "answer", "sourceMetadata",
-                "sourceKey", "category", "title", "question", "answer", "sourceMetadata");
+                "category",
+                "title",
+                "question",
+                "answer",
+                "sourceMetadata",
+                "sourceKey",
+                "category",
+                "title",
+                "question",
+                "answer",
+                "sourceMetadata"
+        );
 
         String caseSql = sql(consultationCase);
         // 상담 사례에는 검수 개념이 없으므로 reviewed_at 조건이 없다.
@@ -181,7 +227,20 @@ class VectorMapperSqlTest {
                 .contains("OR NOT (source_metadata @> CAST(? AS jsonb))");
         // SET 6개 + WHERE(키 2개 + 비교 값 5개 + 메타데이터 1개)
         assertThat(consultationCase.getParameterMappings()).extracting(ParameterMapping::getProperty).containsExactly(
-                "title", "question", "answer", "answeredAt", "docNo", "sourceMetadata",
-                "sourceName", "sourceKey", "title", "question", "answer", "answeredAt", "docNo", "sourceMetadata");
+                "title",
+                "question",
+                "answer",
+                "answeredAt",
+                "docNo",
+                "sourceMetadata",
+                "sourceName",
+                "sourceKey",
+                "title",
+                "question",
+                "answer",
+                "answeredAt",
+                "docNo",
+                "sourceMetadata"
+        );
     }
 }

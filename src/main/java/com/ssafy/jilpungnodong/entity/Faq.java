@@ -38,7 +38,6 @@ public class Faq {
 
     private float[] embedding;
 
-    /** 임베딩까지 새로 만들어 upsert 할 때 쓴다. */
     public static Faq create(
             String sourceKey,
             String category,
@@ -65,7 +64,6 @@ public class Faq {
                 .build();
     }
 
-    /** 임베딩은 그대로 두고 본문만 갱신할 때 쓴다. 임베딩 관련 필드는 비어 있다. */
     public static Faq createForBodyUpdate(
             String sourceKey,
             String category,

@@ -36,7 +36,6 @@ public class EmbeddingBatchClient {
         this.modelName = modelName;
     }
 
-    /** DB 의 embedding_model 컬럼에 저장하는 값 */
     public String modelName() {
         return modelName;
     }
