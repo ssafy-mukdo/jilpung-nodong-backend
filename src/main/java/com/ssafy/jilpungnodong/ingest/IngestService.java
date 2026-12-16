@@ -103,7 +103,7 @@ public class IngestService {
         // null 은 "지정 안 함". 값이 있는데 공백뿐이면(전각 공백, NBSP 포함) 실수이므로 임베딩을 부르기 전에 거부한다.
         boolean hasSearchQuery = searchQuery != null;
         if (hasSearchQuery && EmbeddingInput.normalize(searchQuery).isEmpty()) {
-            throw new IngestException("ingest.search-query 가 비어 있거나 공백뿐입니다. 검색할 질문을 적거나 이 값을 빼 주세요.");
+            throw new IngestFailedException("ingest.search-query 가 비어 있거나 공백뿐입니다. 검색할 질문을 적거나 이 값을 빼 주세요.");
         }
         if (properties.faqFile() == null && properties.caseFile() == null && !hasSearchQuery) {
             log.warn("처리할 작업이 없습니다. --ingest.faq-file, --ingest.case-file, --ingest.search-query 중 하나를 지정하세요.");
@@ -234,7 +234,7 @@ public class IngestService {
                     firstKey,
                     lastKey
             );
-            throw new IngestException("배치 " + batchNo + " 처리 중 중단되어 적재를 멈춥니다.", e);
+            throw new IngestFailedException("배치 " + batchNo + " 처리 중 중단되어 적재를 멈춥니다.", e);
         } catch (RuntimeException e) {
             stats.failed += batch.size();
             log.error(
@@ -247,7 +247,7 @@ public class IngestService {
                     batch.size(),
                     describe(e)
             );
-            throw new IngestException("배치 " + batchNo + " 실패로 적재를 중단합니다.", e);
+            throw new IngestFailedException("배치 " + batchNo + " 실패로 적재를 중단합니다.", e);
         }
 
         // 여기까지 왔다면 트랜잭션이 커밋된 것이다. 롤백된 배치가 집계에 섞이지 않도록 이제서야 더한다.
@@ -272,7 +272,7 @@ public class IngestService {
                 pause(properties.batchDelay());
             } catch (WaitInterruptedException e) {
                 log.warn("[{}] 배치 {} 는 반영되었고, 다음 배치를 기다리다 중단되었습니다. 같은 명령을 다시 실행하면 이어서 진행합니다.", label, batchNo);
-                throw new IngestException("배치 " + batchNo + " 반영 후 대기 중 중단되어 적재를 멈춥니다.", e);
+                throw new IngestFailedException("배치 " + batchNo + " 반영 후 대기 중 중단되어 적재를 멈춥니다.", e);
             }
         }
     }
@@ -464,7 +464,7 @@ public class IngestService {
      * 들어갈 수 있기 때문이다. 대신 원인을 가려낼 수 있는 값만 붙인다.
      *   - OpenAI SDK 의 HTTP 오류: HTTP 상태 코드(status)
      *   - SQL 오류: SQLState
-     *   - IngestException: 우리가 쓴 고정 문구라서 메시지를 그대로 남긴다
+     *   - IngestFailedException: 우리가 쓴 고정 문구라서 메시지를 그대로 남긴다
      */
     static String describe(Throwable error) {
         StringBuilder sb = new StringBuilder();
@@ -478,7 +478,7 @@ public class IngestService {
                 sb.append("[sqlState=").append(sql.getSQLState()).append(']');
             } else if (current instanceof OpenAIServiceException service) {
                 sb.append("[status=").append(service.statusCode()).append(']');
-            } else if (current instanceof IngestException && current.getMessage() != null) {
+            } else if (current instanceof IngestFailedException && current.getMessage() != null) {
                 sb.append(": ").append(truncate(current.getMessage(), 300));
             }
             current = current.getCause();

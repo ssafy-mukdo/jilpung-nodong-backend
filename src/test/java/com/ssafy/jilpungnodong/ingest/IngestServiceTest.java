@@ -379,7 +379,7 @@ class IngestServiceTest {
 
         IngestService service = service(file, null, 20, false);
 
-        assertThatThrownBy(() -> service.run(statsSink)).isInstanceOf(IngestException.class);
+        assertThatThrownBy(() -> service.run(statsSink)).isInstanceOf(IngestFailedException.class);
         IngestStats stats = statsSink.get("faq");
         assertThat(stats.embedded).isZero();
         assertThat(stats.skipped).isZero();
@@ -554,7 +554,7 @@ class IngestServiceTest {
         IngestService service = rateLimitService(file, 20, 2);
 
         assertThatThrownBy(() -> service.run(statsSink))
-                .isInstanceOf(IngestException.class)
+                .isInstanceOf(IngestFailedException.class)
                 .hasMessageContaining("배치 1")
                 .hasCauseInstanceOf(RateLimitException.class);
         // 처음 한 번 + 재시도 2번 = 3번 보내고, 그 사이 쿨다운은 2번
@@ -576,7 +576,7 @@ class IngestServiceTest {
 
         IngestService service = rateLimitService(file, 20, 0);
 
-        assertThatThrownBy(service::run).isInstanceOf(IngestException.class);
+        assertThatThrownBy(service::run).isInstanceOf(IngestFailedException.class);
         verify(embeddingClient, times(1)).embed(anyList());
         assertThat(sleeps).isEmpty();
     }
@@ -599,7 +599,7 @@ class IngestServiceTest {
 
             IngestService service = rateLimitService(file, 20, 2);
 
-            assertThatThrownBy(service::run).isInstanceOf(IngestException.class);
+            assertThatThrownBy(service::run).isInstanceOf(IngestFailedException.class);
             verify(embeddingClient, times(1)).embed(anyList());
             assertThat(sleeps).as(error.getClass().getSimpleName()).isEmpty();
         }
@@ -633,7 +633,7 @@ class IngestServiceTest {
                 });
 
         assertThatThrownBy(() -> service.run(statsSink))
-                .isInstanceOf(IngestException.class)
+                .isInstanceOf(IngestFailedException.class)
                 .hasMessageContaining("중단");
         verify(faqMapper, times(1)).upsert(any(Faq.class));
         IngestStats stats = statsSink.get("faq");
@@ -655,7 +655,7 @@ class IngestServiceTest {
                 });
 
         assertThatThrownBy(() -> service.run(statsSink))
-                .isInstanceOf(IngestException.class)
+                .isInstanceOf(IngestFailedException.class)
                 .hasMessageContaining("중단");
         verify(embeddingClient, times(1)).embed(anyList());
         verify(faqMapper, never()).upsert(any());
@@ -673,7 +673,7 @@ class IngestServiceTest {
 
             assertThatThrownBy(service::run)
                     .as("query=[%s]", blank.replace("　", "<U+3000>").replace(" ", "<NBSP>"))
-                    .isInstanceOf(IngestException.class)
+                    .isInstanceOf(IngestFailedException.class)
                     .hasMessageContaining("ingest.search-query");
         }
         verifyNoInteractions(embeddingClient, faqMapper, caseMapper, transactionManager);
@@ -749,8 +749,8 @@ class IngestServiceTest {
                 // 가짜 예외가 다른 예외 안쪽(원인)에 있는 경우
                 new RuntimeException("바깥", new RuntimeException("가운데", rateLimit(MARKER))),
                 new RuntimeException("바깥", new RuntimeException(MARKER, new SQLException(MARKER, "08006"))),
-                new IngestException("배치 1 실패로 적재를 중단합니다.", new OpenAIIoException(MARKER)),
-                new IngestException("배치 1 실패로 적재를 중단합니다.", rateLimit(MARKER)));
+                new IngestFailedException("배치 1 실패로 적재를 중단합니다.", new OpenAIIoException(MARKER)),
+                new IngestFailedException("배치 1 실패로 적재를 중단합니다.", rateLimit(MARKER)));
 
         for (Throwable error : errors) {
             assertThat(IngestService.describe(error)).as(error.toString()).doesNotContain(MARKER);
@@ -758,12 +758,16 @@ class IngestServiceTest {
     }
 
     @Test
-    @DisplayName("describe: 우리가 직접 쓴 IngestException 문구는 그대로 남겨 원인을 알 수 있게 한다")
+    @DisplayName("describe: 우리가 직접 쓴 IngestFailedException 문구는 그대로 남겨 원인을 알 수 있게 한다")
     void describeKeepsOwnMessages() {
-        String description = IngestService.describe(new IngestException("배치 2 실패로 적재를 중단합니다.", rateLimit(MARKER)));
+        String description = IngestService.describe(
+                new IngestFailedException("배치 2 실패로 적재를 중단합니다.", rateLimit(MARKER))
+        );
 
-        assertThat(description).isEqualTo("IngestException: 배치 2 실패로 적재를 중단합니다. <- RateLimitException[status=429]");
-        assertThat(IngestService.describe(new IngestException("x".repeat(1000))).length()).isLessThan(400);
+        assertThat(description).isEqualTo(
+                "IngestFailedException: 배치 2 실패로 적재를 중단합니다. <- RateLimitException[status=429]"
+        );
+        assertThat(IngestService.describe(new IngestFailedException("x".repeat(1000))).length()).isLessThan(400);
     }
 
     @Test
@@ -787,7 +791,7 @@ class IngestServiceTest {
         // 재시도를 1번 두어 "쉬고 다시 시도합니다" 경고 로그와 최종 실패 로그가 모두 남게 한다.
         IngestService service = rateLimitService(file, 20, 1);
 
-        assertThatThrownBy(service::run).isInstanceOf(IngestException.class);
+        assertThatThrownBy(service::run).isInstanceOf(IngestFailedException.class);
         assertThat(sleeps).containsExactly(COOLDOWN);
         assertThat(logMessages(Level.WARN)).anySatisfy(message -> assertThat(message).contains("요청 한도 초과(429)"));
         assertThat(logs.list).isNotEmpty();

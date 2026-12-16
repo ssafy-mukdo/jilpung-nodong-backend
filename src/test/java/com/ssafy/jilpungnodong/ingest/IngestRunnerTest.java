@@ -114,7 +114,7 @@ class IngestRunnerTest {
                 API_KEY_PROPERTY,
                 "dummy-value-not-a-real-key"
         );
-        doThrow(new IngestException("배치 1 실패로 적재를 중단합니다.")).when(ingestService).run();
+        doThrow(new IngestFailedException("배치 1 실패로 적재를 중단합니다.")).when(ingestService).run();
 
         assertThat(runner(false, environment).execute()).isEqualTo(1);
     }

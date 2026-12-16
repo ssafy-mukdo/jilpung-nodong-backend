@@ -125,7 +125,7 @@ class CsvFileReaderTest {
         String csv = "\"id\",\"title\"\r\n\"1\",\"제목\"\r\n";
 
         assertThatThrownBy(() -> read(csv, IngestRow.CASE_COLUMNS))
-                .isInstanceOf(IngestException.class)
+                .isInstanceOf(IngestFailedException.class)
                 .hasMessageContaining("question");
     }
 

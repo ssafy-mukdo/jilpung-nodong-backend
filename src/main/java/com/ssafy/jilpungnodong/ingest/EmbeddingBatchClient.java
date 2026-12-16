@@ -48,7 +48,7 @@ public class EmbeddingBatchClient {
 
     static List<float[]> validate(List<Embedding> results, int expectedCount, int expectedDimension) {
         if (results == null || results.size() != expectedCount) {
-            throw new IngestException("임베딩 응답 개수가 요청과 다릅니다. 요청=" + expectedCount
+            throw new IngestFailedException("임베딩 응답 개수가 요청과 다릅니다. 요청=" + expectedCount
                     + ", 응답=" + (results == null ? 0 : results.size()));
         }
         // 응답의 index 로 요청 순서를 맞춘다. 순서가 바뀌어 와도 다른 행의 벡터가 들어가지 않게 하기 위함이다.
@@ -56,11 +56,11 @@ public class EmbeddingBatchClient {
         for (Embedding embedding : results) {
             Integer index = embedding.getIndex();
             if (index == null || index < 0 || index >= expectedCount || ordered[index] != null) {
-                throw new IngestException("임베딩 응답의 index 가 올바르지 않습니다. index=" + index);
+                throw new IngestFailedException("임베딩 응답의 index 가 올바르지 않습니다. index=" + index);
             }
             float[] vector = embedding.getOutput();
             if (vector == null || vector.length != expectedDimension) {
-                throw new IngestException("임베딩 차원이 다릅니다. 기대=" + expectedDimension
+                throw new IngestFailedException("임베딩 차원이 다릅니다. 기대=" + expectedDimension
                         + ", 실제=" + (vector == null ? 0 : vector.length));
             }
             ordered[index] = vector;
