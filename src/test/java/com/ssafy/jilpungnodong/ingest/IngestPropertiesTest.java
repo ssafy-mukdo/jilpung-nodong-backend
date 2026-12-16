@@ -113,39 +113,4 @@ class IngestPropertiesTest {
         assertThat(max.batchSize()).isEqualTo(100);
         assertThat(max.searchTopK()).isEqualTo(40);
     }
-
-    @Test
-    @DisplayName("검색 임계값 기본값은 FAQ 0.80, 상담 사례 0.60")
-    void searchDefaults() {
-        SearchProperties properties = bind("search", SearchProperties.class, Map.of());
-
-        assertThat(properties.faqSimilarityThreshold()).isEqualTo(0.80);
-        assertThat(properties.caseSimilarityThreshold()).isEqualTo(0.60);
-    }
-
-    @Test
-    @DisplayName("검색 임계값은 0 이상 1 이하만 허용한다")
-    void searchRange() {
-        SearchProperties properties = bind("search", SearchProperties.class, Map.of(
-                "search.faq-similarity-threshold", "0.9",
-                "search.case-similarity-threshold", "0"));
-        assertThat(properties.faqSimilarityThreshold()).isEqualTo(0.9);
-        assertThat(properties.caseSimilarityThreshold()).isZero();
-
-        assertThatThrownBy(() -> bind("search", SearchProperties.class, Map.of("search.faq-similarity-threshold", "1.1")))
-                .hasStackTraceContaining("search.faq-similarity-threshold");
-        assertThatThrownBy(() -> bind("search", SearchProperties.class, Map.of("search.case-similarity-threshold", "-0.1")))
-                .hasStackTraceContaining("search.case-similarity-threshold");
-    }
-
-    @Test
-    @DisplayName("검색 임계값에 NaN 은 어떤 비교도 거짓이라 따로 걸러 낸다")
-    void searchRejectsNaN() {
-        assertThatThrownBy(() -> new SearchProperties(Double.NaN, 0.6))
-                .hasMessageContaining("search.faq-similarity-threshold");
-        assertThatThrownBy(() -> new SearchProperties(0.8, Double.NaN))
-                .hasMessageContaining("search.case-similarity-threshold");
-        assertThatThrownBy(() -> bind("search", SearchProperties.class, Map.of("search.faq-similarity-threshold", "NaN")))
-                .hasStackTraceContaining("search.faq-similarity-threshold");
-    }
 }

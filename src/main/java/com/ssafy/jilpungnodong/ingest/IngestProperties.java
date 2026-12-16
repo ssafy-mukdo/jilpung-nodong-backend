@@ -13,11 +13,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties(prefix = "ingest")
 public record IngestProperties(
         @DefaultValue("false") boolean enabled,
-        /** FAQ CSV 경로. 비어 있으면 FAQ는 적재하지 않는다. */
         Path faqFile,
-        /** 상담 사례 CSV 경로. 비어 있으면 상담 사례는 적재하지 않는다. */
         Path caseFile,
-        /** 파일마다 앞에서부터 이 개수의 행만 처리한다. 비어 있으면 전체. */
         Integer limit,
         /** true 이면 CSV 파싱과 분류 집계만 하고 임베딩 API 호출과 DB 쓰기는 하지 않는다. */
         @DefaultValue("false") boolean dryRun,

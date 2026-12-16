@@ -18,7 +18,6 @@ public class EmbeddingState {
 
     private String embeddingModel;
 
-    /** embedding 컬럼이 NULL 이 아니면 true */
     private boolean embeddingPresent;
 
     /**

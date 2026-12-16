@@ -69,7 +69,6 @@ public record IngestRow(
         );
     }
 
-    /** source_metadata 에 저장할 JSON. 임베딩 입력 방식과 원본 파일 이름을 남긴다. */
     public String sourceMetadataJson(String sourceFile) {
         Map<String, String> metadata = new LinkedHashMap<>();
         metadata.put("embedding_input_mode", embeddingInput.mode().value());

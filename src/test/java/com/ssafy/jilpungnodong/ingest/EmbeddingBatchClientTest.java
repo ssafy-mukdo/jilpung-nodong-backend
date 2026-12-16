@@ -17,12 +17,27 @@ import org.springframework.ai.embedding.EmbeddingResponse;
 class EmbeddingBatchClientTest {
 
     private static final IngestProperties PROPERTIES = new IngestProperties(
-            true, null, null, null, false, 20, java.time.Duration.ZERO,
-            java.time.Duration.ZERO, 2, 3, "test-source", null, 5);
+            true,
+            null,
+            null,
+            null,
+            false,
+            20,
+            java.time.Duration.ZERO,
+            java.time.Duration.ZERO,
+            2,
+            3,
+            "test-source",
+            null,
+            5
+    );
 
     private final EmbeddingModel embeddingModel = mock(EmbeddingModel.class);
-    private final EmbeddingBatchClient client =
-            new EmbeddingBatchClient(embeddingModel, PROPERTIES, "text-embedding-3-small");
+    private final EmbeddingBatchClient client = new EmbeddingBatchClient(
+            embeddingModel,
+            PROPERTIES,
+            "text-embedding-3-small"
+    );
 
     @Test
     @DisplayName("응답의 index 로 요청 순서에 맞춰 벡터를 돌려준다")

@@ -18,8 +18,12 @@ import org.apache.ibatis.type.JdbcType;
 public class VectorTypeHandler extends BaseTypeHandler<float[]> {
 
     @Override
-    public void setNonNullParameter(PreparedStatement ps, int i, float[] parameter, JdbcType jdbcType)
-            throws SQLException {
+    public void setNonNullParameter(
+            PreparedStatement ps,
+            int i,
+            float[] parameter,
+            JdbcType jdbcType
+    ) throws SQLException {
         ps.setString(i, toText(parameter));
     }
 

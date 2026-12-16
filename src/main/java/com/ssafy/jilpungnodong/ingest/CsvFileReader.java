@@ -30,17 +30,25 @@ public final class CsvFileReader {
      * @param consumer        행을 받는다. 예외를 던지면 읽기를 멈추고 그대로 전파한다.
      */
     public static void forEachRecord(
-            Path file, List<String> requiredColumns, long maxRecords, Consumer<CSVRecord> consumer) {
+            Path file,
+            List<String> requiredColumns,
+            long maxRecords,
+            Consumer<CSVRecord> consumer
+    ) {
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             forEachRecord(reader, requiredColumns, maxRecords, consumer);
         } catch (IOException e) {
-            throw new IngestException("CSV 파일을 읽을 수 없습니다: " + file.getFileName(), e);
+            throw new IngestFailedException("CSV 파일을 읽을 수 없습니다: " + file.getFileName(), e);
         }
     }
 
     /** 테스트에서 문자열을 바로 넘길 수 있도록 Reader 를 받는 버전 */
     static void forEachRecord(
-            Reader source, List<String> requiredColumns, long maxRecords, Consumer<CSVRecord> consumer) {
+            Reader source,
+            List<String> requiredColumns,
+            long maxRecords,
+            Consumer<CSVRecord> consumer
+    ) {
         try {
             Reader reader = skipBom(source);
             CSVFormat format = CSVFormat.DEFAULT.builder()
@@ -51,8 +59,9 @@ public final class CsvFileReader {
             try (CSVParser parser = format.parse(reader)) {
                 for (String column : requiredColumns) {
                     if (!parser.getHeaderMap().containsKey(column)) {
-                        throw new IngestException("CSV 헤더에 '" + column + "' 컬럼이 없습니다. 헤더="
-                                + parser.getHeaderNames());
+                        throw new IngestFailedException(
+                                "CSV 헤더에 '" + column + "' 컬럼이 없습니다. 헤더=" + parser.getHeaderNames()
+                        );
                     }
                 }
                 long count = 0;
@@ -64,7 +73,7 @@ public final class CsvFileReader {
                 }
             }
         } catch (IOException e) {
-            throw new IngestException("CSV 읽기에 실패했습니다.", e);
+            throw new IngestFailedException("CSV 읽기에 실패했습니다.", e);
         }
     }
 

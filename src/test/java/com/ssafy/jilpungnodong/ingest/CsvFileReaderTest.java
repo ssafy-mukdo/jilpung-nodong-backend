@@ -125,7 +125,7 @@ class CsvFileReaderTest {
         String csv = "\"id\",\"title\"\r\n\"1\",\"제목\"\r\n";
 
         assertThatThrownBy(() -> read(csv, IngestRow.CASE_COLUMNS))
-                .isInstanceOf(IngestException.class)
+                .isInstanceOf(IngestFailedException.class)
                 .hasMessageContaining("question");
     }
 
@@ -147,8 +147,11 @@ class CsvFileReaderTest {
     @DisplayName("파일 경로로도 UTF-8 로 읽는다")
     void readsFile(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("sample.csv");
-        Files.writeString(file, "﻿" + CASE_HEADER + "\r\n\"1\",\"제목\",\"질문\",\"답변\",\"\",\"\"\r\n",
-                StandardCharsets.UTF_8);
+        Files.writeString(
+                file,
+                "﻿" + CASE_HEADER + "\r\n\"1\",\"제목\",\"질문\",\"답변\",\"\",\"\"\r\n",
+                StandardCharsets.UTF_8
+        );
         List<CSVRecord> records = new ArrayList<>();
 
         CsvFileReader.forEachRecord(file, IngestRow.CASE_COLUMNS, Long.MAX_VALUE, records::add);

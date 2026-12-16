@@ -57,7 +57,6 @@ public class IngestService {
     private final TransactionTemplate transactionTemplate;
     private final Sleeper sleeper;
 
-    /** 스프링이 쓰는 생성자. 실제로 Thread.sleep 으로 기다린다. */
     @Autowired
     public IngestService(
             IngestProperties properties,
@@ -69,7 +68,6 @@ public class IngestService {
         this(properties, embeddingClient, faqMapper, caseMapper, transactionManager, Thread::sleep);
     }
 
-    /** 테스트에서 실제로 기다리지 않고 대기 시간만 기록하도록 Sleeper 를 바꿔 끼우는 생성자 */
     IngestService(
             IngestProperties properties,
             EmbeddingBatchClient embeddingClient,
@@ -86,7 +84,6 @@ public class IngestService {
         this.sleeper = sleeper;
     }
 
-    /** 대기 동작. 테스트에서 바꿔 끼울 수 있게 분리했다. */
     @FunctionalInterface
     interface Sleeper {
 
@@ -106,7 +103,7 @@ public class IngestService {
         // null 은 "지정 안 함". 값이 있는데 공백뿐이면(전각 공백, NBSP 포함) 실수이므로 임베딩을 부르기 전에 거부한다.
         boolean hasSearchQuery = searchQuery != null;
         if (hasSearchQuery && EmbeddingInput.normalize(searchQuery).isEmpty()) {
-            throw new IngestException("ingest.search-query 가 비어 있거나 공백뿐입니다. 검색할 질문을 적거나 이 값을 빼 주세요.");
+            throw new IngestFailedException("ingest.search-query 가 비어 있거나 공백뿐입니다. 검색할 질문을 적거나 이 값을 빼 주세요.");
         }
         if (properties.faqFile() == null && properties.caseFile() == null && !hasSearchQuery) {
             log.warn("처리할 작업이 없습니다. --ingest.faq-file, --ingest.case-file, --ingest.search-query 중 하나를 지정하세요.");
@@ -116,10 +113,24 @@ public class IngestService {
             log.info("dry-run: CSV 파싱과 집계만 합니다. 임베딩 API 와 DB 는 사용하지 않습니다.");
         }
         if (properties.faqFile() != null) {
-            ingestFile("faq", properties.faqFile(), IngestRow.FAQ_COLUMNS, IngestRow::fromFaq, new FaqTarget(), statsSink);
+            ingestFile(
+                    "faq",
+                    properties.faqFile(),
+                    IngestRow.FAQ_COLUMNS,
+                    IngestRow::fromFaq,
+                    new FaqTarget(),
+                    statsSink
+            );
         }
         if (properties.caseFile() != null) {
-            ingestFile("case", properties.caseFile(), IngestRow.CASE_COLUMNS, IngestRow::fromCase, new CaseTarget(), statsSink);
+            ingestFile(
+                    "case",
+                    properties.caseFile(),
+                    IngestRow.CASE_COLUMNS,
+                    IngestRow::fromCase,
+                    new CaseTarget(),
+                    statsSink
+            );
         }
         if (hasSearchQuery) {
             search(searchQuery);
@@ -140,8 +151,14 @@ public class IngestService {
         statsSink.put(label, stats);
         Set<String> seenKeys = new HashSet<>();
         List<IngestRow> batch = new ArrayList<>(properties.batchSize());
-        log.info("[{}] 시작 file={} limit={} batchSize={} dryRun={}",
-                label, fileName, properties.limit(), properties.batchSize(), properties.dryRun());
+        log.info(
+                "[{}] 시작 file={} limit={} batchSize={} dryRun={}",
+                label,
+                fileName,
+                properties.limit(),
+                properties.batchSize(),
+                properties.dryRun()
+        );
 
         try {
             CsvFileReader.forEachRecord(file, columns, maxRecords, record -> {
@@ -171,16 +188,28 @@ public class IngestService {
             // 중간에 실패해도 어디까지 처리했는지 남긴다.
             // 처리한 행은 embedded(새로 임베딩) + skipped(임베딩 재사용, 본문 갱신) + unchanged(재사용, 이미 같은 내용)
             // + protectedReviewed(검수된 행) + failed(실패한 배치) 로 나뉜다.
-            log.info("[{}] 요약 file={} rows={} valid={} invalid={} question_only={} title_question={} title_only={} "
+            log.info(
+                    "[{}] 요약 file={} rows={} valid={} invalid={} question_only={} title_question={} title_only={} "
                             + "maxInputChars={} batches={} embeddingCalls={} embedded={} skipped={} unchanged={} "
                             + "protectedReviewed={} failed={}{}",
-                    label, fileName, stats.rowsRead, stats.valid(), stats.invalid,
+                    label,
+                    fileName,
+                    stats.rowsRead,
+                    stats.valid(),
+                    stats.invalid,
                     stats.modeCount(EmbeddingInput.Mode.QUESTION_ONLY),
                     stats.modeCount(EmbeddingInput.Mode.TITLE_QUESTION),
                     stats.modeCount(EmbeddingInput.Mode.TITLE_ONLY),
-                    stats.maxInputChars, stats.batches, stats.embeddingCalls, stats.embedded, stats.skipped,
-                    stats.unchanged, stats.protectedReviewed, stats.failed,
-                    properties.dryRun() ? " (dry-run: API/DB 미사용)" : "");
+                    stats.maxInputChars,
+                    stats.batches,
+                    stats.embeddingCalls,
+                    stats.embedded,
+                    stats.skipped,
+                    stats.unchanged,
+                    stats.protectedReviewed,
+                    stats.failed,
+                    properties.dryRun() ? " (dry-run: API/DB 미사용)" : ""
+            );
         }
     }
 
@@ -197,16 +226,28 @@ public class IngestService {
             outcome = processBatch(label, fileName, batchNo, batch, stats, target);
         } catch (WaitInterruptedException e) {
             // 사용자가 중단한 것이지 배치가 잘못된 것이 아니므로 failed 로 세지 않는다. 이 배치는 DB 에 반영되지 않았다.
-            log.warn("[{}] 배치 {} 를 처리하다 중단되었습니다 (source_key {} ~ {}). 이 배치는 DB 에 반영되지 않았습니다. "
+            log.warn(
+                    "[{}] 배치 {} 를 처리하다 중단되었습니다 (source_key {} ~ {}). 이 배치는 DB 에 반영되지 않았습니다. "
                             + "앞선 배치는 반영되어 있고, 같은 명령을 다시 실행하면 이어서 진행합니다.",
-                    label, batchNo, firstKey, lastKey);
-            throw new IngestException("배치 " + batchNo + " 처리 중 중단되어 적재를 멈춥니다.", e);
+                    label,
+                    batchNo,
+                    firstKey,
+                    lastKey
+            );
+            throw new IngestFailedException("배치 " + batchNo + " 처리 중 중단되어 적재를 멈춥니다.", e);
         } catch (RuntimeException e) {
             stats.failed += batch.size();
-            log.error("[{}] 배치 {} 실패 (source_key {} ~ {}, {}행). 원인: {}. 앞선 배치는 DB 에 반영되어 있고, "
+            log.error(
+                    "[{}] 배치 {} 실패 (source_key {} ~ {}, {}행). 원인: {}. 앞선 배치는 DB 에 반영되어 있고, "
                             + "같은 명령을 다시 실행하면 이어서 진행합니다.",
-                    label, batchNo, firstKey, lastKey, batch.size(), describe(e));
-            throw new IngestException("배치 " + batchNo + " 실패로 적재를 중단합니다.", e);
+                    label,
+                    batchNo,
+                    firstKey,
+                    lastKey,
+                    batch.size(),
+                    describe(e)
+            );
+            throw new IngestFailedException("배치 " + batchNo + " 실패로 적재를 중단합니다.", e);
         }
 
         // 여기까지 왔다면 트랜잭션이 커밋된 것이다. 롤백된 배치가 집계에 섞이지 않도록 이제서야 더한다.
@@ -214,18 +255,24 @@ public class IngestService {
         stats.skipped += outcome.skipped;
         stats.unchanged += outcome.unchanged;
         stats.protectedReviewed += outcome.protectedReviewed;
-        log.info("[{}] 배치 {} 반영 rows={} embedded={} skipped={} unchanged={} protectedReviewed={}",
-                label, batchNo, batch.size(), outcome.embedded, outcome.skipped, outcome.unchanged,
-                outcome.protectedReviewed);
+        log.info(
+                "[{}] 배치 {} 반영 rows={} embedded={} skipped={} unchanged={} protectedReviewed={}",
+                label,
+                batchNo,
+                batch.size(),
+                outcome.embedded,
+                outcome.skipped,
+                outcome.unchanged,
+                outcome.protectedReviewed
+        );
 
         // 대기는 반영이 끝난 뒤에 한다. 대기 중 중단되어도 이미 반영된 배치를 실패로 세지 않기 위해 try 밖에 둔다.
         if (outcome.embeddingCalled) {
             try {
                 pause(properties.batchDelay());
             } catch (WaitInterruptedException e) {
-                log.warn("[{}] 배치 {} 는 반영되었고, 다음 배치를 기다리다 중단되었습니다. 같은 명령을 다시 실행하면 이어서 진행합니다.",
-                        label, batchNo);
-                throw new IngestException("배치 " + batchNo + " 반영 후 대기 중 중단되어 적재를 멈춥니다.", e);
+                log.warn("[{}] 배치 {} 는 반영되었고, 다음 배치를 기다리다 중단되었습니다. 같은 명령을 다시 실행하면 이어서 진행합니다.", label, batchNo);
+                throw new IngestFailedException("배치 " + batchNo + " 반영 후 대기 중 중단되어 적재를 멈춥니다.", e);
             }
         }
     }
@@ -265,11 +312,14 @@ public class IngestService {
 
         List<float[]> vectors = List.of();
         if (!toEmbed.isEmpty()) {
-            vectors = embedWithCooldown(label, batchNo, toEmbed.stream().map(row -> row.embeddingInput().text()).toList(),
-                    stats);
+            vectors = embedWithCooldown(
+                    label,
+                    batchNo,
+                    toEmbed.stream().map(row -> row.embeddingInput().text()).toList(),
+                    stats
+            );
         }
         if (reuse.isEmpty() && toEmbed.isEmpty()) {
-            // 전부 검수된 행이라 쓸 것이 없다.
             return new BatchOutcome(false, protectedRows);
         }
 
@@ -318,8 +368,14 @@ public class IngestService {
                     throw e;
                 }
                 cooldownRetries++;
-                log.warn("[{}] 배치 {} 요청 한도 초과(429). {} 쉬고 다시 시도합니다 ({}/{}).",
-                        label, batchNo, properties.rateLimitCooldown(), cooldownRetries, properties.rateLimitRetries());
+                log.warn(
+                        "[{}] 배치 {} 요청 한도 초과(429). {} 쉬고 다시 시도합니다 ({}/{}).",
+                        label,
+                        batchNo,
+                        properties.rateLimitCooldown(),
+                        cooldownRetries,
+                        properties.rateLimitRetries()
+                );
                 pause(properties.rateLimitCooldown());
             }
         }
@@ -340,7 +396,6 @@ public class IngestService {
         return false;
     }
 
-    /** 대기한다. 기다리는 동안 인터럽트되면 인터럽트 상태를 되살리고 WaitInterruptedException 을 던진다. */
     private void pause(Duration duration) {
         if (duration.isZero() || duration.isNegative()) {
             return;
@@ -367,16 +422,28 @@ public class IngestService {
         List<FaqMatch> faqs = faqMapper.search(queryEmbedding, topK, false);
         for (int i = 0; i < faqs.size(); i++) {
             FaqMatch hit = faqs.get(i);
-            log.info("[search][faq] #{} faq_id={} source_key={} similarity={} active={} title={}",
-                    i + 1, hit.getFaqId(), hit.getSourceKey(), formatSimilarity(hit.getSimilarity()), hit.isActive(),
-                    truncate(hit.getTitle(), LOG_TITLE_MAX_CHARS));
+            log.info(
+                    "[search][faq] #{} faq_id={} source_key={} similarity={} active={} title={}",
+                    i + 1,
+                    hit.getFaqId(),
+                    hit.getSourceKey(),
+                    formatSimilarity(hit.getSimilarity()),
+                    hit.isActive(),
+                    truncate(hit.getTitle(), LOG_TITLE_MAX_CHARS)
+            );
         }
         List<CaseMatch> cases = caseMapper.search(queryEmbedding, topK, false);
         for (int i = 0; i < cases.size(); i++) {
             CaseMatch hit = cases.get(i);
-            log.info("[search][case] #{} case_id={} source_key={} similarity={} active={} title={}",
-                    i + 1, hit.getCaseId(), hit.getSourceKey(), formatSimilarity(hit.getSimilarity()), hit.isActive(),
-                    truncate(hit.getTitle(), LOG_TITLE_MAX_CHARS));
+            log.info(
+                    "[search][case] #{} case_id={} source_key={} similarity={} active={} title={}",
+                    i + 1,
+                    hit.getCaseId(),
+                    hit.getSourceKey(),
+                    formatSimilarity(hit.getSimilarity()),
+                    hit.isActive(),
+                    truncate(hit.getTitle(), LOG_TITLE_MAX_CHARS)
+            );
         }
     }
 
@@ -397,7 +464,7 @@ public class IngestService {
      * 들어갈 수 있기 때문이다. 대신 원인을 가려낼 수 있는 값만 붙인다.
      *   - OpenAI SDK 의 HTTP 오류: HTTP 상태 코드(status)
      *   - SQL 오류: SQLState
-     *   - IngestException: 우리가 쓴 고정 문구라서 메시지를 그대로 남긴다
+     *   - IngestFailedException: 우리가 쓴 고정 문구라서 메시지를 그대로 남긴다
      */
     static String describe(Throwable error) {
         StringBuilder sb = new StringBuilder();
@@ -411,7 +478,7 @@ public class IngestService {
                 sb.append("[sqlState=").append(sql.getSQLState()).append(']');
             } else if (current instanceof OpenAIServiceException service) {
                 sb.append("[status=").append(service.statusCode()).append(']');
-            } else if (current instanceof IngestException && current.getMessage() != null) {
+            } else if (current instanceof IngestFailedException && current.getMessage() != null) {
                 sb.append(": ").append(truncate(current.getMessage(), 300));
             }
             current = current.getCause();
@@ -476,7 +543,8 @@ public class IngestService {
                     model,
                     row.embeddingInput().sha256(),
                     row.embeddingInput().text(),
-                    embedding));
+                    embedding
+            ));
         }
 
         @Override
@@ -487,7 +555,8 @@ public class IngestService {
                     row.title(),
                     row.question(),
                     row.answer(),
-                    row.sourceMetadataJson(sourceFile)));
+                    row.sourceMetadataJson(sourceFile)
+            ));
         }
     }
 
@@ -512,7 +581,8 @@ public class IngestService {
                     model,
                     row.embeddingInput().sha256(),
                     row.embeddingInput().text(),
-                    embedding));
+                    embedding
+            ));
         }
 
         @Override
@@ -525,7 +595,8 @@ public class IngestService {
                     row.answer(),
                     row.answeredAt(),
                     row.docNo(),
-                    row.sourceMetadataJson(sourceFile)));
+                    row.sourceMetadataJson(sourceFile)
+            ));
         }
     }
 }

@@ -26,7 +26,6 @@ public interface FaqMapper {
      */
     int updateBody(Faq faq);
 
-    /** 코사인 거리 순 상위 limit 건. activeOnly=true 이면 active 인 행만 검색한다. */
     List<FaqMatch> search(
             @Param("queryEmbedding") float[] queryEmbedding,
             @Param("limit") int limit,

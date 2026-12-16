@@ -23,7 +23,6 @@ public interface ConsultationCaseMapper {
     /** 임베딩 입력이 그대로인 행의 본문만 갱신한다. 임베딩 컬럼은 그대로 둔다. 내용이 이미 같아 바꿀 게 없으면 0 을 돌려준다. */
     int updateBody(ConsultationCase consultationCase);
 
-    /** 코사인 거리 순 상위 limit 건. activeOnly=true 이면 active 인 행만 검색한다. */
     List<CaseMatch> search(
             @Param("queryEmbedding") float[] queryEmbedding,
             @Param("limit") int limit,

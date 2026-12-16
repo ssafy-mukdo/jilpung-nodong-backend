@@ -75,8 +75,3 @@ ingest:
   embedding-dimension: 1536
   # 임시: 질의회시(행정해석) 출처 이름이 확정되기 전까지 쓰는 값
   case-source-name: moel-labor-portal-ruling
-
-# 임시: 검색 유사도 임계값(1 - cosine distance). 실제 질의로 분포를 본 뒤 확정한다.
-search:
-  faq-similarity-threshold: 0.80
-  case-similarity-threshold: 0.60

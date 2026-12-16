@@ -22,8 +22,21 @@ class IngestRunnerTest {
     private final ApplicationContext context = mock(ApplicationContext.class);
 
     private static IngestProperties properties(boolean dryRun) {
-        return new IngestProperties(true, null, null, null, dryRun, 20, Duration.ZERO,
-                Duration.ZERO, 2, 3, "test-source", null, 5);
+        return new IngestProperties(
+                true,
+                null,
+                null,
+                null,
+                dryRun,
+                20,
+                Duration.ZERO,
+                Duration.ZERO,
+                2,
+                3,
+                "test-source",
+                null,
+                5
+        );
     }
 
     private IngestRunner runner(boolean dryRun, MockEnvironment environment) {
@@ -85,7 +98,10 @@ class IngestRunnerTest {
     @Test
     @DisplayName("키가 있고 적재가 끝나면 종료 코드 0 이다")
     void returnsZeroOnSuccess() {
-        MockEnvironment environment = new MockEnvironment().withProperty(API_KEY_PROPERTY, "dummy-value-not-a-real-key");
+        MockEnvironment environment = new MockEnvironment().withProperty(
+                API_KEY_PROPERTY,
+                "dummy-value-not-a-real-key"
+        );
 
         assertThat(runner(false, environment).execute()).isZero();
         verify(ingestService).run();
@@ -94,8 +110,11 @@ class IngestRunnerTest {
     @Test
     @DisplayName("적재가 예외로 끝나면 종료 코드 1 이다")
     void returnsOneWhenIngestFails() {
-        MockEnvironment environment = new MockEnvironment().withProperty(API_KEY_PROPERTY, "dummy-value-not-a-real-key");
-        doThrow(new IngestException("배치 1 실패로 적재를 중단합니다.")).when(ingestService).run();
+        MockEnvironment environment = new MockEnvironment().withProperty(
+                API_KEY_PROPERTY,
+                "dummy-value-not-a-real-key"
+        );
+        doThrow(new IngestFailedException("배치 1 실패로 적재를 중단합니다.")).when(ingestService).run();
 
         assertThat(runner(false, environment).execute()).isEqualTo(1);
     }

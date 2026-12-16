@@ -13,11 +13,9 @@ import java.util.HexFormat;
 public record EmbeddingInput(String text, Mode mode) {
 
     public enum Mode {
-        /** 제목과 질문이 같아서 질문만 사용 */
+
         QUESTION_ONLY("question_only"),
-        /** 제목 + 줄바꿈 + 질문 */
         TITLE_QUESTION("title_question"),
-        /** 질문이 없어서 제목만 사용 */
         TITLE_ONLY("title_only");
 
         private final String value;
@@ -67,7 +65,6 @@ public record EmbeddingInput(String text, Mode mode) {
         return trimmed;
     }
 
-    /** 앞뒤 공백과 연속된 공백/줄바꿈을 공백 한 칸으로 줄인다. */
     public static String normalize(String text) {
         StringBuilder sb = new StringBuilder(text.length());
         boolean pendingSpace = false;
