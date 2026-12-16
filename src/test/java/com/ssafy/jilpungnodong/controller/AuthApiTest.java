@@ -57,6 +57,44 @@ class AuthApiTest {
     @Autowired AuthService authService;
     private final List<String> emails = new ArrayList<>();
 
+    @Test
+    @DisplayName("닉네임은 필수이며 공백 제거 후 2~20자를 검증한다")
+    void validatesNickname() throws Exception {
+        for (String nickname : new String[]{"", " ", "가", "가".repeat(21)}) {
+            mvc.perform(post("/api/v1/members")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(java.util.Map.of(
+                                    "email", "invalid-nickname@example.com",
+                                    "password", "password123", "nickname", nickname))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.nickname").isNotEmpty());
+        }
+        mvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"missing-nickname@example.com\",\"password\":\"password123\"}"))
+                .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.nickname").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("닉네임은 공백을 제거해 저장하며 중복을 허용한다")
+    void normalizesAndAllowsDuplicateNicknames() throws Exception {
+        for (String nickname : new String[]{"  같은닉네임  ", "같은닉네임", "가나", "  " + "가".repeat(20) + "  "}) {
+            String email = "nickname-" + UUID.randomUUID() + "@example.com";
+            emails.add(email);
+            mvc.perform(post("/api/v1/members")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(java.util.Map.of(
+                                    "email", email, "password", "password123", "nickname", nickname))))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.nickname").value(nickname.strip()))
+                    .andExpect(jsonPath("$.data.createdAt").doesNotExist())
+                    .andExpect(jsonPath("$.data.password").doesNotExist());
+            assertThat(members.findByEmail(email).getNickname()).isEqualTo(nickname.strip());
+            assertThat(members.findByEmail(email).getCreatedAt()).isNotNull();
+        }
+    }
+
     @AfterEach
     void cleanupOwnMembers() {
         for (String email : emails) {
@@ -86,6 +124,8 @@ class AuthApiTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.memberId").value(id))
                 .andExpect(jsonPath("$.data.email").value(email))
+                .andExpect(jsonPath("$.data.nickname").value("테스트회원"))
+                .andExpect(jsonPath("$.data.createdAt").doesNotExist())
                 .andExpect(jsonPath("$.data.memberRole").value("USER"))
                 .andExpect(jsonPath("$.data.role").doesNotExist())
                 .andExpect(jsonPath("$.data.password").doesNotExist());
@@ -264,7 +304,9 @@ class AuthApiTest {
         emails.add(email);
         mvc.perform(post("/api/v1/members").contentType(MediaType.APPLICATION_JSON)
                         .content(credentials(email, "password123")))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.memberRole").value("USER"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.nickname").value("테스트회원"))
+                .andExpect(jsonPath("$.data.createdAt").doesNotExist())
+                .andExpect(jsonPath("$.data.memberRole").value("USER"))
                 .andExpect(jsonPath("$.data.password").doesNotExist());
         return email;
     }
@@ -276,7 +318,7 @@ class AuthApiTest {
     }
 
     private String credentials(String email, String password) {
-        return json.writeValueAsString(java.util.Map.of("email", email, "password", password));
+        return json.writeValueAsString(java.util.Map.of("email", email, "password", password, "nickname", "테스트회원"));
     }
 
     private JsonNode body(MvcResult result) throws Exception {

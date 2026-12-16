@@ -36,7 +36,7 @@ public class MemberService {
             throw new BusinessException(ErrorCode.EMAIL_DUPLICATED);
         }
 
-        Member member = Member.create(email, passwordEncoder.encode(request.password()));
+        Member member = Member.create(email, passwordEncoder.encode(request.password()), request.nickname());
 
         try {
             memberMapper.insert(member);

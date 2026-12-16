@@ -32,15 +32,16 @@ class MemberServiceTest {
             ReflectionTestUtils.setField(member, "memberId", 1L);
             return 1;
         });
-        assertThat(service.create(new CreateMemberRequest("USER@example.com", "password123")).memberId())
+        assertThat(service.create(new CreateMemberRequest("USER@example.com", "password123", "  테스트회원  ")).memberId())
                 .isEqualTo(1L);
+        verify(mapper, never()).findById(any());
     }
 
     @Test
     @DisplayName("동시 가입 중 UNIQUE 제약에 걸려도 이메일 중복 오류를 반환한다")
     void duplicateRace() {
         when(mapper.insert(any())).thenThrow(new DuplicateKeyException("duplicate"));
-        assertThatThrownBy(() -> service.create(new CreateMemberRequest("user@example.com", "password123")))
+        assertThatThrownBy(() -> service.create(new CreateMemberRequest("user@example.com", "password123", "테스트회원")))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.EMAIL_DUPLICATED));
     }
@@ -48,7 +49,7 @@ class MemberServiceTest {
     @Test
     @DisplayName("한글 비밀번호도 BCrypt의 72바이트 제한을 검증한다")
     void passwordByteLimit() {
-        assertThatThrownBy(() -> service.create(new CreateMemberRequest("user@example.com", "가".repeat(25))))
+        assertThatThrownBy(() -> service.create(new CreateMemberRequest("user@example.com", "가".repeat(25), "테스트회원")))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
         verifyNoInteractions(mapper);

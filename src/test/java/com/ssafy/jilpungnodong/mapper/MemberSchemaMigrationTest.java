@@ -45,8 +45,8 @@ class MemberSchemaMigrationTest {
                 );
 
                 statement.executeUpdate("""
-                        INSERT INTO member (email, password, role)
-                        VALUES ('legacy@example.com', 'test-hash', 'ADMIN')
+                        INSERT INTO member (email, password, role, nickname)
+                        VALUES ('legacy@example.com', 'test-hash', 'ADMIN', '기존회원')
                         """);
                 statement.executeUpdate("""
                         INSERT INTO refresh_token (member_id, token_hash, expires_at)
@@ -71,8 +71,8 @@ class MemberSchemaMigrationTest {
                 }
 
                 statement.executeUpdate("""
-                        INSERT INTO member (email, password)
-                        VALUES ('default@example.com', 'test-hash')
+                        INSERT INTO member (email, password, nickname)
+                        VALUES ('default@example.com', 'test-hash', '기본회원')
                         """);
 
                 try (ResultSet result = statement.executeQuery("""

@@ -65,7 +65,7 @@ class ChatRoomApiTest {
     @BeforeEach
     void createMember() {
         email = "chat-room-test-" + UUID.randomUUID() + "@example.com";
-        Member member = Member.create(email, "test-password-hash");
+        Member member = Member.create(email, "test-password-hash", "테스트회원");
         members.insert(member);
         memberId = member.getMemberId();
         accessToken = tokenProvider.issue(memberId).accessToken();
@@ -767,7 +767,7 @@ class ChatRoomApiTest {
 
     private Long createForeignMember() {
         foreignEmail = "chat-room-foreign-" + UUID.randomUUID() + "@example.com";
-        Member member = Member.create(foreignEmail, "test-password-hash");
+        Member member = Member.create(foreignEmail, "test-password-hash", "다른회원");
         members.insert(member);
         return member.getMemberId();
     }
