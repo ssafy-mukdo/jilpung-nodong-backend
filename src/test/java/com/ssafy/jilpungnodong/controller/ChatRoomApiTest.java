@@ -232,15 +232,16 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("타인 방과 없는 방의 메시지 조회는 같은 404를 반환한다")
+    @DisplayName("타인 방과 없는 방의 메시지 조회는 403과 404로 구분한다")
     void hidesForeignAndMissingRoomsOnMessageList() throws Exception {
         Long foreignMemberId = createForeignMember();
         long foreignRoomId = createRoom(foreignMemberId, "타인 메시지 방");
         for (long roomId : new long[]{foreignRoomId, Long.MAX_VALUE}) {
             mvc.perform(get("/api/v1/chat-rooms/{roomId}/messages", roomId)
                             .header("Authorization", "Bearer " + accessToken))
-                    .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+                    .andExpect(status().is(roomId == foreignRoomId ? 403 : 404))
+                    .andExpect(jsonPath("$.errorCode").value(
+                            roomId == foreignRoomId ? "CHAT_ROOM_FORBIDDEN" : "CHAT_ROOM_NOT_FOUND"));
         }
     }
 
@@ -356,8 +357,9 @@ class ChatRoomApiTest {
                             .header("Authorization", "Bearer " + accessToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(request))
-                    .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+                    .andExpect(status().is(roomId == foreignRoomId ? 403 : 404))
+                    .andExpect(jsonPath("$.errorCode").value(
+                            roomId == foreignRoomId ? "CHAT_ROOM_FORBIDDEN" : "CHAT_ROOM_NOT_FOUND"));
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, foreignRoomId))
                 .isZero();
@@ -487,7 +489,7 @@ class ChatRoomApiTest {
         assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, roomId, foreignQuestionId,
                 "답변", json.createArrayNode()), ErrorCode.INVALID_REPLY_MESSAGE);
         assertServiceError(() -> chatMessageService.createAssistantMessage(memberId, foreignRoomId, foreignQuestionId,
-                "답변", json.createArrayNode()), ErrorCode.CHAT_ROOM_NOT_FOUND);
+                "답변", json.createArrayNode()), ErrorCode.CHAT_ROOM_FORBIDDEN);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ? AND message_role = 'ASSISTANT'",
                 Long.class, roomId)).isEqualTo(1);
     }
@@ -585,15 +587,15 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("타인 채팅방과 존재하지 않는 채팅방은 같은 404를 반환한다")
+    @DisplayName("타인 채팅방과 존재하지 않는 채팅방은 403과 404로 구분한다")
     void hidesForeignAndMissingChatRooms() throws Exception {
         Long foreignMemberId = createForeignMember();
         long foreignRoomId = createRoom(foreignMemberId, "타인 채팅방");
 
         mvc.perform(get("/api/v1/chat-rooms/{roomId}", foreignRoomId)
                         .header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_FORBIDDEN"));
         mvc.perform(get("/api/v1/chat-rooms/{roomId}", Long.MAX_VALUE)
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isNotFound())
@@ -647,7 +649,7 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("타인 또는 존재하지 않는 채팅방 제목 수정은 같은 404를 반환한다")
+    @DisplayName("타인 또는 존재하지 않는 채팅방 제목 수정은 403과 404로 구분한다")
     void hidesForeignAndMissingRoomsOnUpdate() throws Exception {
         Long foreignMemberId = createForeignMember();
         long foreignRoomId = createRoom(foreignMemberId, "타인 제목");
@@ -657,8 +659,8 @@ class ChatRoomApiTest {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_FORBIDDEN"));
         mvc.perform(patch("/api/v1/chat-rooms/{roomId}", Long.MAX_VALUE)
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -737,15 +739,15 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("타인 채팅방과 존재하지 않는 채팅방 삭제는 같은 404를 반환한다")
+    @DisplayName("타인 채팅방과 존재하지 않는 채팅방 삭제는 403과 404로 구분한다")
     void hidesForeignAndMissingRoomsOnDelete() throws Exception {
         Long foreignMemberId = createForeignMember();
         long foreignRoomId = createRoom(foreignMemberId, "타인 방");
 
         mvc.perform(delete("/api/v1/chat-rooms/{roomId}", foreignRoomId)
                         .header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("CHAT_ROOM_FORBIDDEN"));
         mvc.perform(delete("/api/v1/chat-rooms/{roomId}", Long.MAX_VALUE)
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isNotFound())

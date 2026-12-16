@@ -45,12 +45,18 @@ public class ChatRoomService {
         String title = normalizeTitle(request.title());
         int updatedRows = chatRoomMapper.updateTitle(roomId, memberId, title);
         if (updatedRows == 0) {
-            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            if (chatRoomMapper.findById(roomId) == null) {
+                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            }
+            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
         }
 
         ChatRoom updated = chatRoomMapper.findByIdAndMemberId(roomId, memberId);
         if (updated == null) {
-            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            if (chatRoomMapper.findById(roomId) == null) {
+                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            }
+            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
         }
         return ChatRoomResponse.from(updated);
     }
@@ -61,7 +67,10 @@ public class ChatRoomService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         if (chatRoomMapper.deleteByIdAndMemberId(roomId, memberId) == 0) {
-            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            if (chatRoomMapper.findById(roomId) == null) {
+                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            }
+            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
         }
     }
 
@@ -95,7 +104,10 @@ public class ChatRoomService {
 
         ChatRoom chatRoom = chatRoomMapper.findByIdAndMemberId(roomId, memberId);
         if (chatRoom == null) {
-            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            if (chatRoomMapper.findById(roomId) == null) {
+                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            }
+            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
         }
         return ChatRoomResponse.from(chatRoom);
     }

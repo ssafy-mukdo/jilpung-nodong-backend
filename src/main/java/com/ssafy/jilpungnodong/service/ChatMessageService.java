@@ -90,7 +90,10 @@ public class ChatMessageService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         if (chatRoomMapper.findByIdAndMemberId(roomId, memberId) == null) {
-            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            if (chatRoomMapper.findById(roomId) == null) {
+                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            }
+            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
         }
 
         ChatMessageCursor decoded = decodeCursor(cursor);
@@ -162,7 +165,10 @@ public class ChatMessageService {
 
     private void touchOwnedRoom(Long memberId, long roomId) {
         if (chatRoomMapper.touchByIdAndMemberId(roomId, memberId) == 0) {
-            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            if (chatRoomMapper.findById(roomId) == null) {
+                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            }
+            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
         }
     }
 }
