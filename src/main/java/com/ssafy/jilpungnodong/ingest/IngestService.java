@@ -363,7 +363,7 @@ public class IngestService {
         log.info("[search] query={} topK={}", truncate(query, 80), topK);
         float[] queryEmbedding = embeddingClient.embed(List.of(query)).get(0);
 
-        // 현재 FAQ 는 전부 active=false 이므로 확인용 검색은 active 와 상관없이 본다. active 여부는 로그에 같이 찍는다.
+        // 확인용 검색은 꺼 둔(active=false) 행까지 함께 보여 준다. active 여부는 로그에 같이 찍는다.
         List<FaqMatch> faqs = faqMapper.search(queryEmbedding, topK, false);
         for (int i = 0; i < faqs.size(); i++) {
             FaqMatch hit = faqs.get(i);
