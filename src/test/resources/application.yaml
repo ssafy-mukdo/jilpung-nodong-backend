@@ -9,7 +9,7 @@ spring:
     password:
   sql:
     init:
-      mode: always
+      mode: never
       schema-locations: classpath:db/schema.sql
 mybatis:
   mapper-locations: classpath:mapper/*.xml
