@@ -8,6 +8,17 @@ spring:
   sql:
     init:
       mode: never
+  ai:
+    openai:
+      api-key: ${GMS_KEY}
+      # SDK가 base-url 뒤에 "embeddings"만 붙이므로 /v1까지 포함해야 한다.
+      base-url: https://gms.ssafy.io/gmsapi/api.openai.com/v1
+      # 재시도는 SDK 계층(429/5xx/IO 오류, 지수 백오프)에서 한다. 직접 재시도를 또 만들지 않는다.
+      # 예외: SDK 재시도를 다 쓰고도 429 로 실패한 경우에만, 적재 코드가 한참 쉬었다가 같은 배치를 다시 보낸다
+      # (ingest.rate-limit-cooldown, ingest.rate-limit-retries 참고).
+      max-retries: 5
+      embedding:
+        model: text-embedding-3-small
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
@@ -21,3 +32,4 @@ jwt:
   refresh-token-ttl: ${JWT_REFRESH_TOKEN_TTL:7d}
   cookie-secure: ${COOKIE_SECURE:false}
   allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}
+
