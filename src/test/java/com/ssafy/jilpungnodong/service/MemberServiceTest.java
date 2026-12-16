@@ -101,6 +101,13 @@ class MemberServiceTest {
         verifyNoMoreInteractions(mapper);
     }
 
-
+    @Test
+    @DisplayName("내 정보 조회 대상이 없으면 회원 없음 오류를 반환한다")
+    void rejectsGetMeForMissingMember() {
+        assertThatThrownBy(() -> service.getMe(1L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND));
+        verify(mapper).findById(1L);
+    }
 
 }

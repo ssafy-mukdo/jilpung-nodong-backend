@@ -68,7 +68,7 @@ public class MemberService {
         Member member = memberMapper.findById(memberId);
 
         if (member == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
         }
 
         return MemberResponse.from(member);
