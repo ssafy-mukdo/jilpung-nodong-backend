@@ -16,13 +16,16 @@ public class Member extends BaseEntity {
 
     private String email;
 
+    private String nickname;
+
     private String password;
 
     private MemberRole memberRole;
 
-    public static Member create(String email, String encodedPassword) {
+    public static Member create(String email, String encodedPassword, String nickname) {
         return Member.builder()
                 .email(email)
+                .nickname(nickname)
                 .password(encodedPassword)
                 .memberRole(MemberRole.USER)
                 .build();

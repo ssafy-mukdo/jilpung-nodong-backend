@@ -108,7 +108,7 @@ class AuthServiceTest {
     }
 
     private Member member() {
-        Member member = Member.create("user@example.com", encoder.encode("password123"));
+        Member member = Member.create("user@example.com", encoder.encode("password123"), "테스트회원");
         ReflectionTestUtils.setField(member, "memberId", 1L);
         return member;
     }

@@ -37,6 +37,14 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void returnsMemberNotFoundStatusAndCode() throws Exception {
+        mvc.perform(get("/sample/member-missing")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("회원을 찾을 수 없습니다"));
+    }
+
+    @Test
     void returnsValidationFieldErrors() throws Exception {
         mvc.perform(post("/sample").contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"\"}"))
                 .andExpect(status().isBadRequest())
@@ -64,6 +72,8 @@ class GlobalExceptionHandlerTest {
         ApiResponse<String> success() { return ApiResponse.ok("ok"); }
         @GetMapping("/sample/business")
         void business() { throw new BusinessException(ErrorCode.FORBIDDEN); }
+        @GetMapping("/sample/member-missing")
+        void missingMember() { throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND); }
         @GetMapping("/sample/failure")
         void failure() { throw new IllegalStateException("internal detail"); }
         @PostMapping("/sample")
