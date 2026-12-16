@@ -1,4 +1,4 @@
-package com.ssafy.jilpungnodong.service.search;
+package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.search.CaseMatch;
 import com.ssafy.jilpungnodong.mapper.ConsultationCaseMapper;

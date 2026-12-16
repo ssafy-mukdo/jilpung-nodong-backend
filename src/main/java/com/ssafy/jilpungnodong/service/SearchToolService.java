@@ -1,12 +1,10 @@
-package com.ssafy.jilpungnodong.mcp;
+package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.search.CaseMatch;
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
 import com.ssafy.jilpungnodong.dto.search.SearchToolResult;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
-import com.ssafy.jilpungnodong.service.chat.ChatRoomAccessVerifier;
-import com.ssafy.jilpungnodong.service.search.CounselCaseSearchService;
-import com.ssafy.jilpungnodong.service.search.RulingSearchService;
+import com.ssafy.jilpungnodong.exception.SearchToolFailedException;
 
 import java.util.List;
 import java.util.function.Supplier;
@@ -24,12 +22,12 @@ import org.springframework.stereotype.Component;
  * 도구는 그 값으로 방 소유자를 확인한 뒤에만 검색한다. 확인할 수 없으면 검색(임베딩 호출 포함)을 하지 않고 오류를 던진다.
  * _meta 의 숫자는 보내는 쪽이 Long 이어도 Integer 로 도착하므로 Number 로 받는다.
  *
- * 검색어가 비면 임베딩을 부르기 전에 SearchToolException 으로 거절한다. 검색 서비스가 던지는 그 밖의 런타임 예외
- * (임베딩 API, DB 오류 등)는 서버 로그에만 남기고, 모델에게는 내부 정보가 없는 일반 문구의 SearchToolException 으로 돌려준다.
+ * 검색어가 비면 임베딩을 부르기 전에 SearchToolFailedException 으로 거절한다. 검색 서비스가 던지는 그 밖의 런타임 예외
+ * (임베딩 API, DB 오류 등)는 서버 로그에만 남기고, 모델에게는 내부 정보가 없는 일반 문구의 SearchToolFailedException 으로 돌려준다.
  */
 @Slf4j
 @Component
-public class SearchTools {
+public class SearchToolService {
 
     static final int DEFAULT_LIMIT = 3;
     static final int MIN_LIMIT = 1;
@@ -46,12 +44,12 @@ public class SearchTools {
 
     private final CounselCaseSearchService counselCaseSearch;
     private final RulingSearchService rulingSearch;
-    private final ChatRoomAccessVerifier accessVerifier;
+    private final ChatRoomAccessService accessVerifier;
 
-    public SearchTools(
+    public SearchToolService(
             CounselCaseSearchService counselCaseSearch,
             RulingSearchService rulingSearch,
-            ChatRoomAccessVerifier accessVerifier
+            ChatRoomAccessService accessVerifier
     ) {
         this.counselCaseSearch = counselCaseSearch;
         this.rulingSearch = rulingSearch;
@@ -69,7 +67,7 @@ public class SearchTools {
     ) {
         authorize(meta);
         List<FaqMatch> matches = guarded("search_cases", query, () -> counselCaseSearch.search(query, clampLimit(limit)));
-        return new SearchToolResult(matches.stream().map(SearchTools::toItem).toList());
+        return new SearchToolResult(matches.stream().map(SearchToolService::toItem).toList());
     }
 
     @McpTool(name = "search_rulings", description = """
@@ -83,28 +81,28 @@ public class SearchTools {
     ) {
         authorize(meta);
         List<CaseMatch> matches = guarded("search_rulings", query, () -> rulingSearch.search(query, clampLimit(limit)));
-        return new SearchToolResult(matches.stream().map(SearchTools::toItem).toList());
+        return new SearchToolResult(matches.stream().map(SearchToolService::toItem).toList());
     }
 
     /** 소유자 확인을 마친 뒤에 부른다. 빈 검색어를 거절하고, 검색 중 던져진 예기치 않은 런타임 예외를 일반 문구로 바꾼다. */
     private static <T> List<T> guarded(String tool, String query, Supplier<List<T>> search) {
         if (query == null || query.isBlank()) {
-            throw new SearchToolException(BLANK_QUERY_MESSAGE);
+            throw new SearchToolFailedException(BLANK_QUERY_MESSAGE);
         }
         try {
             return search.get();
-        } catch (SearchToolException e) {
+        } catch (SearchToolFailedException e) {
             throw e;
         } catch (RuntimeException e) {
             log.error("MCP 검색 도구가 실패했습니다. tool={}", tool, e);
-            throw new SearchToolException(SEARCH_FAILED_MESSAGE);
+            throw new SearchToolFailedException(SEARCH_FAILED_MESSAGE);
         }
     }
 
     /** _meta 의 roomId/memberId 가 올바른 양수이고 방 소유 관계가 맞을 때만 통과한다. */
     private void authorize(McpMeta meta) {
         if (meta == null || meta.meta() == null) {
-            throw new SearchToolException("채팅방 정보가 없어 검색할 수 없습니다.");
+            throw new SearchToolFailedException("채팅방 정보가 없어 검색할 수 없습니다.");
         }
         long roomId = positiveId(meta.get("roomId"), "roomId");
         long memberId = positiveId(meta.get("memberId"), "memberId");
@@ -114,12 +112,12 @@ public class SearchTools {
         } catch (RuntimeException e) {
             // 소유자 확인 중의 예기치 않은 예외도 내부 문구가 모델에게 가지 않게 일반 문구로 바꾸고, 검색은 하지 않는다.
             log.error("MCP 검색 도구의 소유자 확인이 실패했습니다. roomId={}, memberId={}", roomId, memberId, e);
-            throw new SearchToolException(SEARCH_FAILED_MESSAGE);
+            throw new SearchToolFailedException(SEARCH_FAILED_MESSAGE);
         }
         if (!owner) {
             // 로그에는 값 외의 정보를 남기지 않는다. 모델에게는 방이 있는지 여부도 알리지 않는다.
             log.warn("MCP 검색 도구가 소유자가 아닌 요청을 거부했습니다. roomId={}, memberId={}", roomId, memberId);
-            throw new SearchToolException("이 채팅방에 접근할 수 없어 검색할 수 없습니다.");
+            throw new SearchToolFailedException("이 채팅방에 접근할 수 없어 검색할 수 없습니다.");
         }
     }
 
@@ -131,7 +129,7 @@ public class SearchTools {
                 return id;
             }
         }
-        throw new SearchToolException("채팅방 정보가 올바르지 않아 검색할 수 없습니다. (" + name + ")");
+        throw new SearchToolFailedException("채팅방 정보가 올바르지 않아 검색할 수 없습니다. (" + name + ")");
     }
 
     static int clampLimit(Integer limit) {

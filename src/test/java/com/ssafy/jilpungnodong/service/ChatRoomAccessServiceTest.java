@@ -1,4 +1,4 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.mapper.McpChatRoomAccessMapper;
 
@@ -19,10 +19,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-class MapperChatRoomAccessVerifierTest {
+class ChatRoomAccessServiceTest {
 
     private final McpChatRoomAccessMapper mapper = mock(McpChatRoomAccessMapper.class);
-    private final MapperChatRoomAccessVerifier verifier = new MapperChatRoomAccessVerifier(mapper);
+    private final ChatRoomAccessService verifier = new ChatRoomAccessService(mapper);
 
     private ListAppender<ILoggingEvent> logs;
 
@@ -30,12 +30,12 @@ class MapperChatRoomAccessVerifierTest {
     void captureLogs() {
         logs = new ListAppender<>();
         logs.start();
-        ((Logger) LoggerFactory.getLogger(MapperChatRoomAccessVerifier.class)).addAppender(logs);
+        ((Logger) LoggerFactory.getLogger(ChatRoomAccessService.class)).addAppender(logs);
     }
 
     @AfterEach
     void releaseLogs() {
-        ((Logger) LoggerFactory.getLogger(MapperChatRoomAccessVerifier.class)).detachAppender(logs);
+        ((Logger) LoggerFactory.getLogger(ChatRoomAccessService.class)).detachAppender(logs);
     }
 
     @Test

@@ -1,4 +1,4 @@
-package com.ssafy.jilpungnodong.service.search;
+package com.ssafy.jilpungnodong.service;
 
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.stereotype.Service;

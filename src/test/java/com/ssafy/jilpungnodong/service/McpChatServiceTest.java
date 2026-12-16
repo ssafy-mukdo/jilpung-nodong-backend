@@ -1,4 +1,6 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
+
+import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,13 +26,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-class McpChatAssistantTest {
+class McpChatServiceTest {
 
     private final ChatClient chatClient = mock(ChatClient.class);
     private final ChatClientRequestSpec request = mock(ChatClientRequestSpec.class, RETURNS_SELF);
     private final StreamResponseSpec stream = mock(StreamResponseSpec.class);
     private final ToolCallbackProvider mcpTools = mock(ToolCallbackProvider.class);
-    private final McpChatAssistant assistant = new McpChatAssistant(chatClient, mcpTools);
+    private final McpChatService assistant = new McpChatService(chatClient, mcpTools);
 
     private ToolCallback toolNamed(String name) {
         ToolCallback callback = mock(ToolCallback.class);

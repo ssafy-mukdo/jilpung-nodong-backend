@@ -1,4 +1,4 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.mapper.McpChatRoomAccessMapper;
 
@@ -7,7 +7,10 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 /**
- * chat_room 테이블을 직접 조회하는 소유자 확인 구현.
+ * 채팅방 소유자 확인. MCP 도구가 _meta 로 받은 roomId/memberId 가 실제 소유 관계인지 검사한다.
+ * 도구 인자는 LLM 이 만들 수 있으므로, 신뢰하는 값(서버가 toolContext 로 넣은 값)이라도 도구 안에서 한 번 더 확인한다.
+ *
+ * chat_room 테이블을 직접 조회해 확인한다.
  *
  * 이 브랜치에는 chat_room 테이블이 없다(미병합 feat/chat 에 있다). 그래서 조회가 실패하면(테이블 없음, 연결 오류 등)
  * 소유자로 인정하지 않고 false 를 돌려준다(fail closed). feat/chat 병합 뒤에는 이 클래스와 McpChatRoomAccessMapper 를
@@ -15,15 +18,15 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
-public class MapperChatRoomAccessVerifier implements ChatRoomAccessVerifier {
+public class ChatRoomAccessService {
 
     private final McpChatRoomAccessMapper mapper;
 
-    public MapperChatRoomAccessVerifier(McpChatRoomAccessMapper mapper) {
+    public ChatRoomAccessService(McpChatRoomAccessMapper mapper) {
         this.mapper = mapper;
     }
 
-    @Override
+    /** memberId 가 roomId 방의 소유자면 true. 확인할 수 없는 모든 경우에는 false(fail closed). */
     public boolean isOwner(long roomId, long memberId) {
         try {
             return mapper.isOwner(roomId, memberId);

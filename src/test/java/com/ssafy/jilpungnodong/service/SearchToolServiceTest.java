@@ -1,10 +1,8 @@
-package com.ssafy.jilpungnodong.mcp;
+package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.search.SearchToolResult;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
-import com.ssafy.jilpungnodong.service.chat.ChatRoomAccessVerifier;
-import com.ssafy.jilpungnodong.service.search.CounselCaseSearchService;
-import com.ssafy.jilpungnodong.service.search.RulingSearchService;
+import com.ssafy.jilpungnodong.exception.SearchToolFailedException;
 
 import java.util.HashMap;
 import java.util.List;
@@ -34,12 +32,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-class SearchToolsTest {
+class SearchToolServiceTest {
 
     private final CounselCaseSearchService counselCaseSearch = mock(CounselCaseSearchService.class);
     private final RulingSearchService rulingSearch = mock(RulingSearchService.class);
-    private final ChatRoomAccessVerifier accessVerifier = mock(ChatRoomAccessVerifier.class);
-    private final SearchTools tools = new SearchTools(counselCaseSearch, rulingSearch, accessVerifier);
+    private final ChatRoomAccessService accessVerifier = mock(ChatRoomAccessService.class);
+    private final SearchToolService tools = new SearchToolService(counselCaseSearch, rulingSearch, accessVerifier);
 
     private ListAppender<ILoggingEvent> logs;
 
@@ -47,12 +45,12 @@ class SearchToolsTest {
     void captureLogs() {
         logs = new ListAppender<>();
         logs.start();
-        ((Logger) LoggerFactory.getLogger(SearchTools.class)).addAppender(logs);
+        ((Logger) LoggerFactory.getLogger(SearchToolService.class)).addAppender(logs);
     }
 
     @AfterEach
     void releaseLogs() {
-        ((Logger) LoggerFactory.getLogger(SearchTools.class)).detachAppender(logs);
+        ((Logger) LoggerFactory.getLogger(SearchToolService.class)).detachAppender(logs);
     }
 
     private static McpMeta meta(Object roomId, Object memberId) {
@@ -114,10 +112,10 @@ class SearchToolsTest {
         when(accessVerifier.isOwner(101L, 8L)).thenReturn(false);
 
         assertThatThrownBy(() -> tools.searchCases("연차", 3, meta(101L, 8L)))
-                .isInstanceOf(SearchToolException.class)
+                .isInstanceOf(SearchToolFailedException.class)
                 .hasMessage("이 채팅방에 접근할 수 없어 검색할 수 없습니다.");
         assertThatThrownBy(() -> tools.searchRulings("연차", 3, meta(101L, 8L)))
-                .isInstanceOf(SearchToolException.class);
+                .isInstanceOf(SearchToolFailedException.class);
 
         verifyNoInteractions(counselCaseSearch, rulingSearch);
     }
@@ -126,10 +124,10 @@ class SearchToolsTest {
     @DisplayName("_meta 가 없으면 소유자 확인도 검색도 하지 않고 오류를 던진다")
     void missingMeta() {
         assertThatThrownBy(() -> tools.searchCases("연차", 3, null))
-                .isInstanceOf(SearchToolException.class)
+                .isInstanceOf(SearchToolFailedException.class)
                 .hasMessage("채팅방 정보가 없어 검색할 수 없습니다.");
         assertThatThrownBy(() -> tools.searchCases("연차", 3, new McpMeta(null)))
-                .isInstanceOf(SearchToolException.class);
+                .isInstanceOf(SearchToolFailedException.class);
 
         verify(accessVerifier, never()).isOwner(anyLong(), anyLong());
         verifyNoInteractions(counselCaseSearch);
@@ -153,7 +151,7 @@ class SearchToolsTest {
         for (McpMeta m : invalid) {
             assertThatThrownBy(() -> tools.searchCases("연차", 3, m))
                     .as("meta=%s", m)
-                    .isInstanceOf(SearchToolException.class);
+                    .isInstanceOf(SearchToolFailedException.class);
         }
         verify(accessVerifier, never()).isOwner(anyLong(), anyLong());
         verifyNoInteractions(counselCaseSearch);
@@ -162,12 +160,12 @@ class SearchToolsTest {
     @Test
     @DisplayName("limit 은 기본 3, 범위 1~5 로 보정한다")
     void clampsLimit() {
-        assertThat(SearchTools.clampLimit(null)).isEqualTo(3);
-        assertThat(SearchTools.clampLimit(0)).isEqualTo(1);
-        assertThat(SearchTools.clampLimit(-10)).isEqualTo(1);
-        assertThat(SearchTools.clampLimit(1)).isEqualTo(1);
-        assertThat(SearchTools.clampLimit(5)).isEqualTo(5);
-        assertThat(SearchTools.clampLimit(99)).isEqualTo(5);
+        assertThat(SearchToolService.clampLimit(null)).isEqualTo(3);
+        assertThat(SearchToolService.clampLimit(0)).isEqualTo(1);
+        assertThat(SearchToolService.clampLimit(-10)).isEqualTo(1);
+        assertThat(SearchToolService.clampLimit(1)).isEqualTo(1);
+        assertThat(SearchToolService.clampLimit(5)).isEqualTo(5);
+        assertThat(SearchToolService.clampLimit(99)).isEqualTo(5);
     }
 
     @Test
@@ -189,13 +187,13 @@ class SearchToolsTest {
         for (String query : new String[] {null, "", "   ", "\t\n"}) {
             assertThatThrownBy(() -> tools.searchCases(query, 3, meta(1L, 2L)))
                     .as("searchCases query=%s", query)
-                    .isInstanceOf(SearchToolException.class)
-                    .hasMessage(SearchTools.BLANK_QUERY_MESSAGE)
+                    .isInstanceOf(SearchToolFailedException.class)
+                    .hasMessage(SearchToolService.BLANK_QUERY_MESSAGE)
                     .hasMessageContaining("검색어가 비어 있습니다");
             assertThatThrownBy(() -> tools.searchRulings(query, 3, meta(1L, 2L)))
                     .as("searchRulings query=%s", query)
-                    .isInstanceOf(SearchToolException.class)
-                    .hasMessage(SearchTools.BLANK_QUERY_MESSAGE);
+                    .isInstanceOf(SearchToolFailedException.class)
+                    .hasMessage(SearchToolService.BLANK_QUERY_MESSAGE);
         }
 
         verifyNoInteractions(counselCaseSearch, rulingSearch);
@@ -207,12 +205,12 @@ class SearchToolsTest {
         when(accessVerifier.isOwner(1L, 9L)).thenReturn(false);
 
         assertThatThrownBy(() -> tools.searchCases("  ", 3, meta(1L, 9L)))
-                .isInstanceOf(SearchToolException.class)
+                .isInstanceOf(SearchToolFailedException.class)
                 .hasMessage("이 채팅방에 접근할 수 없어 검색할 수 없습니다.");
     }
 
     @Test
-    @DisplayName("검색 서비스가 던진 런타임 예외는 원인을 숨긴 일반 문구의 SearchToolException 으로 바꾸고 ERROR 로그를 남긴다")
+    @DisplayName("검색 서비스가 던진 런타임 예외는 원인을 숨긴 일반 문구의 SearchToolFailedException 으로 바꾸고 ERROR 로그를 남긴다")
     void serviceFailureBecomesGenericToolError() {
         when(accessVerifier.isOwner(1L, 2L)).thenReturn(true);
         when(counselCaseSearch.search("연차", 3))
@@ -221,12 +219,12 @@ class SearchToolsTest {
                 .thenThrow(new IllegalArgumentException("jdbc:postgresql://db.internal:5432 refused"));
 
         assertThatThrownBy(() -> tools.searchCases("연차", null, meta(1L, 2L)))
-                .isInstanceOf(SearchToolException.class)
-                .hasMessage(SearchTools.SEARCH_FAILED_MESSAGE)
+                .isInstanceOf(SearchToolFailedException.class)
+                .hasMessage(SearchToolService.SEARCH_FAILED_MESSAGE)
                 .hasMessageNotContainingAny("sk-secret", "api.example.com");
         assertThatThrownBy(() -> tools.searchRulings("연차", null, meta(1L, 2L)))
-                .isInstanceOf(SearchToolException.class)
-                .hasMessage(SearchTools.SEARCH_FAILED_MESSAGE)
+                .isInstanceOf(SearchToolFailedException.class)
+                .hasMessage(SearchToolService.SEARCH_FAILED_MESSAGE)
                 .hasMessageNotContaining("db.internal");
 
         assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.ERROR).hasSize(2)
@@ -239,17 +237,17 @@ class SearchToolsTest {
         when(accessVerifier.isOwner(1L, 2L)).thenThrow(new IllegalStateException("mapper binding com.internal.Mapper broken"));
 
         assertThatThrownBy(() -> tools.searchCases("연차", null, meta(1L, 2L)))
-                .isInstanceOf(SearchToolException.class)
-                .hasMessage(SearchTools.SEARCH_FAILED_MESSAGE)
+                .isInstanceOf(SearchToolFailedException.class)
+                .hasMessage(SearchToolService.SEARCH_FAILED_MESSAGE)
                 .hasMessageNotContaining("com.internal");
         verifyNoInteractions(counselCaseSearch, rulingSearch);
     }
 
     @Test
-    @DisplayName("검색 서비스가 던진 SearchToolException 은 문구를 바꾸지 않고 그대로 전달한다")
+    @DisplayName("검색 서비스가 던진 SearchToolFailedException 은 문구를 바꾸지 않고 그대로 전달한다")
     void searchToolExceptionPassesThrough() {
         when(accessVerifier.isOwner(1L, 2L)).thenReturn(true);
-        SearchToolException original = new SearchToolException("직접 만든 안내");
+        SearchToolFailedException original = new SearchToolFailedException("직접 만든 안내");
         when(counselCaseSearch.search("연차", 3)).thenThrow(original);
 
         assertThatThrownBy(() -> tools.searchCases("연차", null, meta(1L, 2L))).isSameAs(original);
@@ -259,22 +257,22 @@ class SearchToolsTest {
     @Test
     @DisplayName("답변이 1500자를 넘으면 잘라 안내 문구를 붙이고, 이하이면 그대로 둔다")
     void truncatesLongAnswer() {
-        String exact = "가".repeat(SearchTools.MAX_ANSWER_CHARS);
+        String exact = "가".repeat(SearchToolService.MAX_ANSWER_CHARS);
         String longer = exact + "나";
 
-        assertThat(SearchTools.truncate(exact)).isEqualTo(exact);
-        assertThat(SearchTools.truncate(longer)).isEqualTo(exact + "…(이하 생략)");
-        assertThat(SearchTools.truncate(null)).isNull();
+        assertThat(SearchToolService.truncate(exact)).isEqualTo(exact);
+        assertThat(SearchToolService.truncate(longer)).isEqualTo(exact + "…(이하 생략)");
+        assertThat(SearchToolService.truncate(null)).isNull();
     }
 
     @Test
     @DisplayName("서로게이트 쌍 한가운데에서 자르지 않는다")
     void truncateKeepsSurrogatePairs() {
         String emoji = "😀"; // 한 글자(코드 포인트)로 센다
-        String text = emoji.repeat(SearchTools.MAX_ANSWER_CHARS + 1);
+        String text = emoji.repeat(SearchToolService.MAX_ANSWER_CHARS + 1);
 
-        String cut = SearchTools.truncate(text);
+        String cut = SearchToolService.truncate(text);
 
-        assertThat(cut).isEqualTo(emoji.repeat(SearchTools.MAX_ANSWER_CHARS) + "…(이하 생략)");
+        assertThat(cut).isEqualTo(emoji.repeat(SearchToolService.MAX_ANSWER_CHARS) + "…(이하 생략)");
     }
 }

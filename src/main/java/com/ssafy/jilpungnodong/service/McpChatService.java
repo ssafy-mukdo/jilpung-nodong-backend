@@ -1,4 +1,6 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
+
+import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -18,12 +20,12 @@ import reactor.core.publisher.Flux;
  *
  * 메시지 저장, SSE 전송, 방 소유자 확인(채팅 API 단계)은 여기서 하지 않는다.
  */
-public class McpChatAssistant {
+public class McpChatService {
 
     private final ChatClient chatClient;
     private final ToolCallbackProvider mcpTools;
 
-    public McpChatAssistant(ChatClient chatClient, ToolCallbackProvider mcpTools) {
+    public McpChatService(ChatClient chatClient, ToolCallbackProvider mcpTools) {
         this.chatClient = chatClient;
         this.mcpTools = mcpTools;
     }

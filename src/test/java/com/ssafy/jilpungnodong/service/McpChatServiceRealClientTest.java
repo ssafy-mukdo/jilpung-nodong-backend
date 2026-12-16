@@ -1,4 +1,6 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
+
+import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 
 import java.util.List;
 
@@ -24,10 +26,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * McpChatAssistant 를 실제 ChatClient 위에 올려, 감싼 도구 콜백과 toolContext 가 모델 호출 옵션까지 닿는지 확인한다.
+ * McpChatService 를 실제 ChatClient 위에 올려, 감싼 도구 콜백과 toolContext 가 모델 호출 옵션까지 닿는지 확인한다.
  * ChatModel 만 목으로 바꾸므로 LLM 호출은 없다. 도구 실행 루프(모델이 도구를 고르는 구간)는 여기서 검증하지 않는다.
  */
-class McpChatAssistantRealClientTest {
+class McpChatServiceRealClientTest {
 
     @Test
     @DisplayName("실제 ChatClient 가 감싼 콜백과 roomId/memberId toolContext 를 모델 호출 옵션으로 받는다")
@@ -44,7 +46,7 @@ class McpChatAssistantRealClientTest {
         when(searchCases.getToolDefinition()).thenReturn(definition);
         ToolCallbackProvider mcpTools = () -> new ToolCallback[] {searchCases};
 
-        McpChatAssistant assistant = new McpChatAssistant(ChatClient.create(chatModel), mcpTools);
+        McpChatService assistant = new McpChatService(ChatClient.create(chatModel), mcpTools);
 
         AssistantStream result = assistant.stream(101L, 7L, "연차 수당은 어떻게 받나요?");
 

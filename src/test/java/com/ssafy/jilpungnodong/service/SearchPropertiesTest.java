@@ -1,4 +1,4 @@
-package com.ssafy.jilpungnodong.service.search;
+package com.ssafy.jilpungnodong.service;
 
 import java.util.Map;
 

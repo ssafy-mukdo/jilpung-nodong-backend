@@ -1,10 +1,8 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.security.McpInternalToken;
 import com.ssafy.jilpungnodong.security.McpInternalTokenFilter;
-import com.ssafy.jilpungnodong.service.search.CounselCaseSearchService;
-import com.ssafy.jilpungnodong.service.search.RulingSearchService;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -66,7 +64,7 @@ class McpContextPathLoopbackIntegrationTest {
 
     @MockitoBean CounselCaseSearchService counselCaseSearch;
     @MockitoBean RulingSearchService rulingSearch;
-    @MockitoBean ChatRoomAccessVerifier accessVerifier;
+    @MockitoBean ChatRoomAccessService accessVerifier;
 
     @Autowired SyncMcpToolCallbackProvider provider;
     @Autowired McpInternalToken internalToken;

@@ -1,6 +1,6 @@
 package com.ssafy.jilpungnodong.config;
 
-import com.ssafy.jilpungnodong.service.chat.McpChatAssistant;
+import com.ssafy.jilpungnodong.service.McpChatService;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.mcp.McpToolFilter;
@@ -45,8 +45,8 @@ public class ChatClientConfig {
      */
     @Bean
     @ConditionalOnProperty(prefix = "spring.ai.mcp.client", name = "enabled", havingValue = "true", matchIfMissing = true)
-    McpChatAssistant mcpChatAssistant(ChatClient.Builder builder, SyncMcpToolCallbackProvider mcpTools) {
+    McpChatService mcpChatService(ChatClient.Builder builder, SyncMcpToolCallbackProvider mcpTools) {
         ChatClient chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
-        return new McpChatAssistant(chatClient, mcpTools);
+        return new McpChatService(chatClient, mcpTools);
     }
 }

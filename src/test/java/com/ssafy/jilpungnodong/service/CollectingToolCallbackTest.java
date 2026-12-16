@@ -1,4 +1,4 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
 
 import java.util.Map;
 

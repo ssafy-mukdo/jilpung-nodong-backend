@@ -1,4 +1,6 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.dto.chat;
+
+import com.ssafy.jilpungnodong.service.SourceCollector;
 
 import reactor.core.publisher.Flux;
 

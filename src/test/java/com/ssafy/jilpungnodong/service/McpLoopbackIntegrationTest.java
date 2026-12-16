@@ -1,13 +1,12 @@
-package com.ssafy.jilpungnodong.service.chat;
+package com.ssafy.jilpungnodong.service;
 
+import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.Member;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.McpInternalToken;
 import com.ssafy.jilpungnodong.security.McpInternalTokenFilter;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
-import com.ssafy.jilpungnodong.service.search.CounselCaseSearchService;
-import com.ssafy.jilpungnodong.service.search.RulingSearchService;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -178,14 +177,14 @@ class McpLoopbackIntegrationTest {
 
     @MockitoBean CounselCaseSearchService counselCaseSearch;
     @MockitoBean RulingSearchService rulingSearch;
-    @MockitoBean ChatRoomAccessVerifier accessVerifier;
+    @MockitoBean ChatRoomAccessService accessVerifier;
     // 사용자 JWT 를 JWT 체인이 인정하도록 회원이 있는 것처럼 보이게 한다(DB 에 의존하지 않는다).
     @MockitoBean MemberMapper members;
 
     @Autowired SyncMcpToolCallbackProvider provider;
     @Autowired McpInternalToken internalToken;
     @Autowired JwtTokenProvider jwt;
-    @Autowired McpChatAssistant assistant;
+    @Autowired McpChatService assistant;
     @Autowired ScriptedChatModel model;
 
     private final HttpClient http = HttpClient.newHttpClient();
@@ -389,7 +388,7 @@ class McpLoopbackIntegrationTest {
         return new CollectingToolCallback(callback, collector);
     }
 
-    // 실제 서비스(McpChatAssistant)가 toolContext 로 넘기는 것과 같은 모양이다. Long 은 와이어에서 Integer 가 될 수 있다.
+    // 실제 서비스(McpChatService)가 toolContext 로 넘기는 것과 같은 모양이다. Long 은 와이어에서 Integer 가 될 수 있다.
     private static ToolContext context(long roomId, long memberId) {
         return new ToolContext(Map.of("roomId", roomId, "memberId", memberId));
     }

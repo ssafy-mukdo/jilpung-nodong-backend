@@ -62,7 +62,7 @@ mcp:
 # 적재 중에도 웹 서버가 같이 뜨므로, 이미 떠 있는 서버와 포트가 겹치지 않게 --server.port=0 을 함께 준다.
 # --server.port=0 이면 MCP 클라이언트의 자기 자신 접속 주소(localhost:8080)가 실제 포트와 어긋나므로
 # --spring.ai.mcp.client.enabled=false 도 함께 준다. 이 값이면 MCP 클라이언트 빈과 그 도구를 쓰는 채팅 도우미
-# (mcpChatAssistant)가 함께 만들어지지 않는다(ChatClientConfig 의 ConditionalOnProperty).
+# (mcpChatService)가 함께 만들어지지 않는다(ChatClientConfig 의 ConditionalOnProperty).
 ingest:
   enabled: false
   batch-size: 20
