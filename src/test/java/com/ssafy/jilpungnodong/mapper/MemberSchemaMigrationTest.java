@@ -34,7 +34,7 @@ class MemberSchemaMigrationTest {
 
             try (Statement statement = connection.createStatement()) {
                 statement.execute("CREATE SCHEMA " + schema);
-                statement.execute("SET LOCAL search_path TO " + schema);
+                statement.execute("SET LOCAL search_path TO " + schema + ", public");
 
                 String legacySchema = new ClassPathResource("db/schema.sql")
                         .getContentAsString(StandardCharsets.UTF_8)
