@@ -18,4 +18,7 @@
         SET nickname = #{nickname}, updated_at = CURRENT_TIMESTAMP
         WHERE member_id = #{memberId}
     </update>
+    <delete id="deleteById">
+        DELETE FROM member WHERE member_id = #{memberId}
+    </delete>
 </mapper>

@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.member.CreateMemberRequest;
+import com.ssafy.jilpungnodong.dto.member.DeleteMemberRequest;
 import com.ssafy.jilpungnodong.dto.member.MemberResponse;
 import com.ssafy.jilpungnodong.dto.member.UpdateMemberRequest;
 import com.ssafy.jilpungnodong.entity.Member;
@@ -61,6 +62,23 @@ public class MemberService {
         }
 
         return new MemberResponse(member.getMemberId(), member.getEmail(), request.nickname(), member.getMemberRole());
+    }
+
+    @Transactional
+    public void deleteMe(Long memberId, DeleteMemberRequest request) {
+        Member member = memberMapper.findById(memberId);
+        if (member == null) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+
+        if (request.password().getBytes(StandardCharsets.UTF_8).length > 72
+                || !passwordEncoder.matches(request.password(), member.getPassword())) {
+            throw new BusinessException(ErrorCode.PASSWORD_MISMATCH);
+        }
+
+        if (memberMapper.deleteById(memberId) == 0) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
     }
 
     @Transactional(readOnly = true)

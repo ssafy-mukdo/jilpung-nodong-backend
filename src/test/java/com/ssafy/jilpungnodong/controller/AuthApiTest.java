@@ -174,6 +174,100 @@ class AuthApiTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    @DisplayName("탈퇴는 본인 데이터만 연쇄 삭제하고 쿠키를 만료시키며 기존 토큰을 거절한다")
+    void withdrawsOwnMemberAndDependentData() throws Exception {
+        String email = register();
+        String otherEmail = register();
+        long memberId = members.findByEmail(email).getMemberId();
+        long otherId = members.findByEmail(otherEmail).getMemberId();
+        MvcResult loginResult = login(email);
+        String token = access(loginResult);
+        login(otherEmail);
+        long roomId = jdbc.queryForObject(
+                "INSERT INTO chat_room(member_id,title) VALUES (?, '탈퇴방') RETURNING room_id", Long.class, memberId);
+        long questionId = jdbc.queryForObject(
+                "INSERT INTO chat_message(room_id,message_role,content) VALUES (?, 'USER', '질문') RETURNING message_id",
+                Long.class, roomId);
+        jdbc.update("INSERT INTO chat_message(room_id,reply_to_message_id,message_role,content) "
+                + "VALUES (?, ?, 'ASSISTANT', '답변')", roomId, questionId);
+        long otherRoom = jdbc.queryForObject(
+                "INSERT INTO chat_room(member_id,title) VALUES (?, '다른방') RETURNING room_id", Long.class, otherId);
+        jdbc.update("INSERT INTO chat_message(room_id,message_role,content) VALUES (?, 'USER', '다른질문')", otherRoom);
+
+        MvcResult deleted = mvc.perform(delete("/api/v1/members/me")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of(
+                                "password", "password123", "memberId", otherId))))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("Max-Age=0")))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("HttpOnly")))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("SameSite=Lax")))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("Path=/api/v1/auth")))
+                .andReturn();
+        assertThat(deleted.getResponse().getHeader("Set-Cookie").contains("Secure"))
+                .isEqualTo(properties.cookieSecure());
+        assertThat(members.findById(memberId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM refresh_token WHERE member_id=?", Long.class, memberId))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_room WHERE room_id=?", Long.class, roomId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_message WHERE room_id=?", Long.class, roomId)).isZero();
+        assertThat(members.findById(otherId)).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM refresh_token WHERE member_id=?", Long.class, otherId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_message WHERE room_id=?", Long.class, otherRoom))
+                .isEqualTo(1);
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(patch("/api/v1/members/me").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"변경닉네임\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(delete("/api/v1/members/me").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"password123\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/auth/refresh").cookie(refreshCookie(loginResult))
+                        .header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("탈퇴 입력과 비밀번호 오류는 회원·토큰·쿠키를 변경하지 않는다")
+    void rejectsInvalidWithdrawalWithoutChangingData() throws Exception {
+        String email = register();
+        long id = members.findByEmail(email).getMemberId();
+        String token = access(login(email));
+        long room = jdbc.queryForObject(
+                "INSERT INTO chat_room(member_id,title) VALUES (?, '보존방') RETURNING room_id", Long.class, id);
+        for (String password : new String[]{"wrong-password", "가".repeat(25)}) {
+            mvc.perform(delete("/api/v1/members/me").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(java.util.Map.of("password", password))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("PASSWORD_MISMATCH"))
+                    .andExpect(header().doesNotExist("Set-Cookie"));
+        }
+        for (String body : new String[]{"{}", "{\"password\":null}", "{\"password\":\"\"}", "{\"password\":\"   \"}"}) {
+            mvc.perform(delete("/api/v1/members/me").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.password").isNotEmpty())
+                    .andExpect(header().doesNotExist("Set-Cookie"));
+        }
+        mvc.perform(delete("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+        mvc.perform(delete("/api/v1/members/me").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"password123\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(delete("/api/v1/members/me").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"password123\"}"))
+                .andExpect(status().isUnauthorized());
+        assertThat(members.findById(id)).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM refresh_token WHERE member_id=?", Long.class, id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_room WHERE room_id=?", Long.class, room)).isEqualTo(1);
+    }
+
     @AfterEach
     void cleanupOwnMembers() {
         for (String email : emails) {

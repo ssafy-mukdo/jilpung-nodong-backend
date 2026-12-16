@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.member.CreateMemberRequest;
+import com.ssafy.jilpungnodong.dto.member.DeleteMemberRequest;
 import com.ssafy.jilpungnodong.dto.member.UpdateMemberRequest;
 import com.ssafy.jilpungnodong.entity.Member;
 import com.ssafy.jilpungnodong.entity.MemberRole;
@@ -108,6 +109,36 @@ class MemberServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND));
         verify(mapper).findById(1L);
+    }
+
+    @Test
+    @DisplayName("탈퇴 대상이 없으면 삭제하지 않는다")
+    void rejectsWithdrawalForMissingMember() {
+        assertThatThrownBy(() -> service.deleteMe(1L, new DeleteMemberRequest("password123")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND));
+        verify(mapper, never()).deleteById(any());
+    }
+
+    @Test
+    @DisplayName("비밀번호가 다르면 탈퇴 삭제를 실행하지 않는다")
+    void rejectsWithdrawalForWrongPassword() {
+        when(mapper.findById(1L)).thenReturn(Member.create("user@example.com", encoder.encode("password123"), "회원"));
+        assertThatThrownBy(() -> service.deleteMe(1L, new DeleteMemberRequest("wrong-password")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.PASSWORD_MISMATCH));
+        verify(mapper, never()).deleteById(any());
+    }
+
+    @Test
+    @DisplayName("확인 후 탈퇴 대상이 사라지면 회원 없음 오류를 반환한다")
+    void rejectsWithdrawalWhenDeleteAffectsNoRows() {
+        when(mapper.findById(1L)).thenReturn(Member.create("user@example.com", encoder.encode("password123"), "회원"));
+        when(mapper.deleteById(1L)).thenReturn(0);
+        assertThatThrownBy(() -> service.deleteMe(1L, new DeleteMemberRequest("password123")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND));
+        verify(mapper).deleteById(1L);
     }
 
 }
