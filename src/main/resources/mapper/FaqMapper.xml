@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ssafy.jilpungnodong.mapper.FaqMapper">
+    <!-- reviewed: 사람이 검수를 끝낸 행(reviewed_at 있음)이면 true. 서비스가 이런 행은 임베딩 호출 전에 걸러낸다. -->
+    <select id="findEmbeddingStates" resultType="com.ssafy.jilpungnodong.dto.ingest.EmbeddingState">
+        SELECT source_key, embedding_input_hash, embedding_model, (embedding IS NOT NULL) AS embedding_present,
+               (reviewed_at IS NOT NULL) AS reviewed
+        FROM faq
+        WHERE source_key IN
+        <foreach collection="sourceKeys" item="key" open="(" separator="," close=")">#{key}</foreach>
+    </select>
+
+    <!--
+        사람이 관리하는 active/reviewed_at/review_basis/source_url 은 SET 에 넣지 않는다.
+        이미 검수된 행(reviewed_at 이 NULL 이 아님)은 DO UPDATE 의 WHERE 로 아예 갱신하지 않는다.
+        이 경우 영향받은 행이 0건이다(새 행이 INSERT 되거나 갱신되면 1건).
+    -->
+    <insert id="upsert">
+        INSERT INTO faq (source_key, category, title, question, answer, source_metadata,
+                         embedding_model, embedding_input_hash, embedding_input, embedding)
+        VALUES (#{sourceKey}, #{category}, #{title}, #{question}, #{answer}, CAST(#{sourceMetadata} AS jsonb),
+                #{embeddingModel}, #{embeddingInputHash}, #{embeddingInput},
+                CAST(#{embedding, typeHandler=com.ssafy.jilpungnodong.mapper.typehandler.VectorTypeHandler} AS vector))
+        ON CONFLICT (source_key) DO UPDATE SET
+            category = EXCLUDED.category,
+            title = EXCLUDED.title,
+            question = EXCLUDED.question,
+            answer = EXCLUDED.answer,
+            source_metadata = faq.source_metadata || EXCLUDED.source_metadata,
+            embedding_model = EXCLUDED.embedding_model,
+            embedding_input_hash = EXCLUDED.embedding_input_hash,
+            embedding_input = EXCLUDED.embedding_input,
+            embedding = EXCLUDED.embedding
+        WHERE faq.reviewed_at IS NULL
+    </insert>
+
+    <!--
+        검수된 행은 건드리지 않고, 바뀐 게 없는 행도 UPDATE 하지 않는다(불필요한 쓰기와 갱신 시각 변경 방지).
+        source_metadata 는 키를 덮어쓰며 합치므로, 새 값이 이미 모두 들어 있으면(@>) 바뀐 게 없는 것이다.
+        영향받은 행이 0건이면 "검수된 행이거나 이미 같은 내용"이다.
+    -->
+    <update id="updateBody">
+        UPDATE faq
+        SET category = #{category},
+            title = #{title},
+            question = #{question},
+            answer = #{answer},
+            source_metadata = source_metadata || CAST(#{sourceMetadata} AS jsonb)
+        WHERE source_key = #{sourceKey}
+          AND reviewed_at IS NULL
+          AND ((category, title, question, answer) IS DISTINCT FROM (#{category}, #{title}, #{question}, #{answer})
+               OR NOT (source_metadata @&gt; CAST(#{sourceMetadata} AS jsonb)))
+    </update>
+
+    <select id="search" resultType="com.ssafy.jilpungnodong.dto.search.FaqMatch">
+        SELECT faq_id, source_key, category, title, question, answer, active,
+               1 - (embedding &lt;=&gt; CAST(#{queryEmbedding, typeHandler=com.ssafy.jilpungnodong.mapper.typehandler.VectorTypeHandler} AS vector)) AS similarity
+        FROM faq
+        WHERE embedding IS NOT NULL
+        <if test="activeOnly">
+            AND active = true
+        </if>
+        ORDER BY embedding &lt;=&gt; CAST(#{queryEmbedding, typeHandler=com.ssafy.jilpungnodong.mapper.typehandler.VectorTypeHandler} AS vector), faq_id
+        LIMIT #{limit}
+    </select>
+</mapper>
