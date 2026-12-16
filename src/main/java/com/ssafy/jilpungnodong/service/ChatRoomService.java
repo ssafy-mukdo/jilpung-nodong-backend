@@ -4,7 +4,6 @@ import java.util.List;
 
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomPageResponse;
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
-import com.ssafy.jilpungnodong.dto.chat.CreateChatRoomRequest;
 import com.ssafy.jilpungnodong.dto.chat.UpdateChatRoomRequest;
 import com.ssafy.jilpungnodong.entity.ChatRoom;
 import com.ssafy.jilpungnodong.exception.BusinessException;
@@ -18,15 +17,15 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ChatRoomService {
 
+    private static final String DEFAULT_TITLE = "새 상담";
+
     private static final int MAX_TITLE_LENGTH = 100;
 
     private final ChatRoomMapper chatRoomMapper;
 
     @Transactional
-    public ChatRoomResponse create(Long memberId, CreateChatRoomRequest request) {
-        String title = normalizeTitle(request.title());
-
-        ChatRoom chatRoom = ChatRoom.create(memberId, title);
+    public ChatRoomResponse create(Long memberId) {
+        ChatRoom chatRoom = ChatRoom.create(memberId, DEFAULT_TITLE);
         chatRoomMapper.insert(chatRoom);
 
         ChatRoom created = chatRoomMapper.findById(chatRoom.getRoomId());

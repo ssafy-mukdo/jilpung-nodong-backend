@@ -2,7 +2,6 @@ package com.ssafy.jilpungnodong.controller;
 
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomPageResponse;
 import com.ssafy.jilpungnodong.dto.chat.ChatRoomResponse;
-import com.ssafy.jilpungnodong.dto.chat.CreateChatRoomRequest;
 import com.ssafy.jilpungnodong.dto.chat.UpdateChatRoomRequest;
 import com.ssafy.jilpungnodong.response.ApiResponse;
 import com.ssafy.jilpungnodong.security.CurrentMember;
@@ -29,12 +28,9 @@ public class ChatRoomController {
     private final ChatRoomService chatRoomService;
 
     @PostMapping
-    public ResponseEntity<ApiResponse<ChatRoomResponse>> create(
-            @AuthenticationPrincipal CurrentMember member,
-            @Valid @RequestBody CreateChatRoomRequest request
-    ) {
+    public ResponseEntity<ApiResponse<ChatRoomResponse>> create(@AuthenticationPrincipal CurrentMember member) {
         return ResponseEntity.status(201)
-                .body(ApiResponse.ok(chatRoomService.create(member.memberId(), request)));
+                .body(ApiResponse.ok(chatRoomService.create(member.memberId())));
     }
 
     @GetMapping

@@ -84,15 +84,12 @@ class ChatRoomApiTest {
     @Test
     @DisplayName("인증된 회원의 채팅방을 생성하고 DB 시각 및 회원 연결을 반환한다")
     void createsChatRoom() throws Exception {
-        String title = "  점심 메뉴 추천  ";
         MvcResult result = mvc.perform(post("/api/v1/chat-rooms")
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(java.util.Map.of("title", title))))
+                        .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.roomId").isNumber())
-                .andExpect(jsonPath("$.data.title").value("점심 메뉴 추천"))
+                .andExpect(jsonPath("$.data.title").value("새 상담"))
                 .andExpect(jsonPath("$.data.createdAt").isNotEmpty())
                 .andExpect(jsonPath("$.data.updatedAt").isNotEmpty())
                 .andReturn();
@@ -104,7 +101,7 @@ class ChatRoomApiTest {
                 .isEqualTo(memberId);
         assertThat(jdbc.queryForObject(
                 "SELECT title FROM chat_room WHERE room_id = ?", String.class, roomId))
-                .isEqualTo("점심 메뉴 추천");
+                .isEqualTo("새 상담");
         assertThat(data.get("createdAt").asString()).isNotBlank();
         assertThat(data.get("updatedAt").asString()).isNotBlank();
     }
@@ -112,9 +109,7 @@ class ChatRoomApiTest {
     @Test
     @DisplayName("인증이 없으면 채팅방을 생성하지 않는다")
     void requiresAuthentication() throws Exception {
-        mvc.perform(post("/api/v1/chat-rooms")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"제목\"}"))
+        mvc.perform(post("/api/v1/chat-rooms"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_room WHERE member_id = ?", Long.class, memberId))
@@ -122,22 +117,14 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("빈 제목과 100자를 넘는 제목은 거절한다")
-    void validatesTitle() throws Exception {
+    @DisplayName("생성 요청에 제목을 보내도 기본 제목으로 생성한다")
+    void ignoresTitleOnCreate() throws Exception {
         mvc.perform(post("/api/v1/chat-rooms")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"   \"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
-        mvc.perform(post("/api/v1/chat-rooms")
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(java.util.Map.of("title", "a".repeat(101)))))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_room WHERE member_id = ?", Long.class, memberId))
-                .isZero();
+                        .content("{\"title\":\"직접 지정한 제목\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.title").value("새 상담"));
     }
 
     @Test
@@ -688,7 +675,7 @@ class ChatRoomApiTest {
     @DisplayName("제목 수정은 공백이나 100자를 넘는 제목을 거절한다")
     void validatesUpdatedTitle() throws Exception {
         long roomId = createRoom(memberId, "기존 제목");
-        for (String title : new String[]{"   ", "a".repeat(101)}) {
+        for (String title : new String[]{"", "   ", "a".repeat(101)}) {
             mvc.perform(patch("/api/v1/chat-rooms/{roomId}", roomId)
                             .header("Authorization", "Bearer " + accessToken)
                             .contentType(MediaType.APPLICATION_JSON)
