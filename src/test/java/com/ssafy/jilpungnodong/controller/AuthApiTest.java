@@ -95,6 +95,85 @@ class AuthApiTest {
         }
     }
 
+    @Test
+    @DisplayName("닉네임만 변경하고 다른 회원 및 계정 필드는 보존한다")
+    void updatesOnlyOwnNickname() throws Exception {
+        String email = register();
+        String otherEmail = register();
+        var before = members.findByEmail(email);
+        String token = access(login(email));
+        jdbc.update("UPDATE member SET updated_at = TIMESTAMPTZ '2020-01-01 00:00:00+00' WHERE member_id = ?",
+                before.getMemberId());
+
+        for (String nickname : new String[]{"가나", "  " + "가".repeat(20) + "  ", "테스트회원", "테스트회원"}) {
+            mvc.perform(patch("/api/v1/members/me")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(java.util.Map.of(
+                                    "nickname", nickname, "email", otherEmail,
+                                    "password", "hacked-password", "memberRole", "ADMIN"))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.nickname").value(nickname.strip()))
+                    .andExpect(jsonPath("$.data.email").value(email))
+                    .andExpect(jsonPath("$.data.memberRole").value("USER"))
+                    .andExpect(jsonPath("$.data.createdAt").doesNotExist())
+                    .andExpect(jsonPath("$.data.password").doesNotExist());
+        }
+        var after = members.findByEmail(email);
+        assertThat(after.getPassword()).isEqualTo(before.getPassword());
+        assertThat(after.getCreatedAt()).isEqualTo(before.getCreatedAt());
+        assertThat(after.getUpdatedAt()).isAfter(java.time.Instant.parse("2020-01-01T00:00:00Z"));
+        assertThat(members.findByEmail(otherEmail).getNickname()).isEqualTo("테스트회원");
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nickname").value("테스트회원"));
+    }
+
+    @Test
+    @DisplayName("닉네임 변경의 입력 오류와 미인증 요청을 거절한다")
+    void rejectsInvalidNicknameUpdates() throws Exception {
+        String email = register();
+        String token = access(login(email));
+        for (String nickname : new String[]{"", " ", "가", "가".repeat(21)}) {
+            mvc.perform(patch("/api/v1/members/me")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(java.util.Map.of("nickname", nickname))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.nickname").isNotEmpty());
+        }
+        for (String body : new String[]{"{}", "{\"nickname\":null}"}) {
+            mvc.perform(patch("/api/v1/members/me")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.nickname").isNotEmpty());
+        }
+        mvc.perform(patch("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/v1/members/me").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"변경닉네임\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(patch("/api/v1/members/me").header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"변경닉네임\"}"))
+                .andExpect(status().isUnauthorized());
+        assertThat(members.findByEmail(email).getNickname()).isEqualTo("테스트회원");
+    }
+
+    @Test
+    @DisplayName("삭제된 회원의 유효 JWT는 조회·수정 모두 인증 단계에서 거절한다")
+    void rejectsDeletedMemberBeforeService() throws Exception {
+        String email = register();
+        String token = access(login(email));
+        jdbc.update("DELETE FROM member WHERE email = ?", email);
+
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(patch("/api/v1/members/me").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"변경닉네임\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
     @AfterEach
     void cleanupOwnMembers() {
         for (String email : emails) {

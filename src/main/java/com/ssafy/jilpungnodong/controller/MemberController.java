@@ -2,6 +2,7 @@ package com.ssafy.jilpungnodong.controller;
 
 import com.ssafy.jilpungnodong.dto.member.CreateMemberRequest;
 import com.ssafy.jilpungnodong.dto.member.MemberResponse;
+import com.ssafy.jilpungnodong.dto.member.UpdateMemberRequest;
 import com.ssafy.jilpungnodong.response.ApiResponse;
 import com.ssafy.jilpungnodong.security.CurrentMember;
 import com.ssafy.jilpungnodong.service.MemberService;
@@ -25,6 +26,14 @@ public class MemberController {
         return ResponseEntity
                 .status(201)
                 .body(ApiResponse.ok(memberService.create(request)));
+    }
+
+    @PatchMapping("/me")
+    public ApiResponse<MemberResponse> updateMe(
+            @AuthenticationPrincipal CurrentMember member,
+            @Valid @RequestBody UpdateMemberRequest request
+    ) {
+        return ApiResponse.ok(memberService.updateMe(member.memberId(), request));
     }
 
     @GetMapping("/me")

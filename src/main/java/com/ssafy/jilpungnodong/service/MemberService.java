@@ -2,6 +2,7 @@ package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.member.CreateMemberRequest;
 import com.ssafy.jilpungnodong.dto.member.MemberResponse;
+import com.ssafy.jilpungnodong.dto.member.UpdateMemberRequest;
 import com.ssafy.jilpungnodong.entity.Member;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
@@ -46,6 +47,20 @@ public class MemberService {
         }
 
         return MemberResponse.from(member);
+    }
+
+    @Transactional
+    public MemberResponse updateMe(Long memberId, UpdateMemberRequest request) {
+        Member member = memberMapper.findById(memberId);
+        if (member == null) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+
+        if (memberMapper.updateNickname(memberId, request.nickname()) == 0) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+
+        return new MemberResponse(member.getMemberId(), member.getEmail(), request.nickname(), member.getMemberRole());
     }
 
     @Transactional(readOnly = true)

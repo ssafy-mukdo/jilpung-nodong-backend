@@ -13,4 +13,9 @@
         INSERT INTO member (email, password, member_role, nickname)
         VALUES (#{email}, #{password}, #{memberRole}, #{nickname})
     </insert>
+    <update id="updateNickname">
+        UPDATE member
+        SET nickname = #{nickname}, updated_at = CURRENT_TIMESTAMP
+        WHERE member_id = #{memberId}
+    </update>
 </mapper>

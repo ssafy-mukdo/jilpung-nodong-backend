@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.member.CreateMemberRequest;
+import com.ssafy.jilpungnodong.dto.member.UpdateMemberRequest;
 import com.ssafy.jilpungnodong.entity.Member;
 import com.ssafy.jilpungnodong.entity.MemberRole;
 import com.ssafy.jilpungnodong.exception.BusinessException;
@@ -54,4 +55,52 @@ class MemberServiceTest {
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
         verifyNoInteractions(mapper);
     }
+
+    @Test
+    @DisplayName("회원 조회 후 닉네임을 변경하고 재조회 없이 변경된 응답을 반환한다")
+    void updatesNicknameWithoutReloadingMember() {
+        Member member = Member.create("user@example.com", "password-hash", "기존닉네임");
+        ReflectionTestUtils.setField(member, "memberId", 1L);
+        when(mapper.findById(1L)).thenReturn(member);
+        when(mapper.updateNickname(1L, "변경닉네임")).thenReturn(1);
+
+        var response = service.updateMe(1L, new UpdateMemberRequest("  변경닉네임  "));
+
+        assertThat(response.memberId()).isEqualTo(1L);
+        assertThat(response.email()).isEqualTo("user@example.com");
+        assertThat(response.nickname()).isEqualTo("변경닉네임");
+        assertThat(response.memberRole()).isEqualTo(MemberRole.USER);
+        var order = inOrder(mapper);
+        order.verify(mapper).findById(1L);
+        order.verify(mapper).updateNickname(1L, "변경닉네임");
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    @DisplayName("회원이 없으면 닉네임 변경을 실행하지 않는다")
+    void rejectsNicknameUpdateForMissingMember() {
+        assertThatThrownBy(() -> service.updateMe(1L, new UpdateMemberRequest("변경닉네임")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND));
+        verify(mapper).findById(1L);
+        verify(mapper, never()).updateNickname(any(), any());
+    }
+
+    @Test
+    @DisplayName("회원 조회 후 변경 대상이 삭제되면 회원 없음 오류를 반환한다")
+    void rejectsNicknameUpdateWhenMemberDisappears() {
+        when(mapper.findById(1L)).thenReturn(Member.create("user@example.com", "hash", "기존닉네임"));
+        when(mapper.updateNickname(1L, "변경닉네임")).thenReturn(0);
+
+        assertThatThrownBy(() -> service.updateMe(1L, new UpdateMemberRequest("변경닉네임")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND));
+        var order = inOrder(mapper);
+        order.verify(mapper).findById(1L);
+        order.verify(mapper).updateNickname(1L, "변경닉네임");
+        verifyNoMoreInteractions(mapper);
+    }
+
+
+
 }
