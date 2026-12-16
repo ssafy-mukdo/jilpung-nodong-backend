@@ -21,7 +21,6 @@ public final class SourceCollector {
         }
     }
 
-    /** 지금까지 모은 출처의 복사본 */
     public synchronized List<SourceItem> snapshot() {
         return new ArrayList<>(items.values());
     }

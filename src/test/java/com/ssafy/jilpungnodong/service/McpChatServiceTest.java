@@ -110,7 +110,6 @@ class McpChatServiceTest {
         assertThatThrownBy(() -> result.content().collectList().block())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Client failed to initialize");
-        // 모델은 부르지 않았다.
         verifyNoInteractions(chatClient);
         assertThat(result.sources().snapshot()).isEmpty();
     }

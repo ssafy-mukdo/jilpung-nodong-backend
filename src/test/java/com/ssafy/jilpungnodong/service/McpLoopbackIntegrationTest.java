@@ -165,7 +165,9 @@ class McpLoopbackIntegrationTest {
         private static ChatResponse toolCall() {
             AssistantMessage message = AssistantMessage.builder()
                     .content("")
-                    .toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "search_cases", TOOL_ARGUMENTS)))
+                    .toolCalls(
+                            List.of(new AssistantMessage.ToolCall("call-1", "function", "search_cases", TOOL_ARGUMENTS))
+                    )
                     .build();
             return new ChatResponse(List.of(new Generation(message)));
         }
@@ -397,7 +399,6 @@ class McpLoopbackIntegrationTest {
         return postInitialize(token, null);
     }
 
-    // bearer 가 있으면 사용자 JWT(Authorization 헤더)도 함께 보낸다.
     private HttpResponse<String> postInitialize(String token, String bearer) throws IOException, InterruptedException {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/mcp"))
                 .header("Content-Type", "application/json")

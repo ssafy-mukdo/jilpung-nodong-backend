@@ -51,7 +51,13 @@ class ChatRoomAccessServiceTest {
     @Test
     @DisplayName("테이블이 없는 등 DB 오류는 소유자로 인정하지 않는다(fail closed)")
     void databaseErrorFailsClosed() {
-        when(mapper.isOwner(1L, 2L)).thenThrow(new BadSqlGrammarException("select", "SELECT 1", new java.sql.SQLException("relation chat_room does not exist")));
+        when(mapper.isOwner(1L, 2L)).thenThrow(
+                new BadSqlGrammarException(
+                        "select",
+                        "SELECT 1",
+                        new java.sql.SQLException("relation chat_room does not exist")
+                )
+        );
         when(mapper.isOwner(1L, 3L)).thenThrow(new DataAccessResourceFailureException("connection refused"));
 
         assertThat(verifier.isOwner(1L, 2L)).isFalse();
@@ -61,7 +67,9 @@ class ChatRoomAccessServiceTest {
     @Test
     @DisplayName("DB 오류로 확인 자체가 실패하면 ERROR 로그로 남기고, 소유자가 아니라는 판정(false)일 때는 로그를 남기지 않는다")
     void checkFailureIsLoggedAsError() {
-        when(mapper.isOwner(1L, 2L)).thenThrow(new DataAccessResourceFailureException("jdbc:postgresql://db.internal:5432 refused"));
+        when(mapper.isOwner(1L, 2L)).thenThrow(
+                new DataAccessResourceFailureException("jdbc:postgresql://db.internal:5432 refused")
+        );
         when(mapper.isOwner(1L, 3L)).thenReturn(false);
 
         assertThat(verifier.isOwner(1L, 3L)).isFalse();

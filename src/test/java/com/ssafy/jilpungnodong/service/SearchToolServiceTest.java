@@ -214,7 +214,9 @@ class SearchToolServiceTest {
     void serviceFailureBecomesGenericToolError() {
         when(accessVerifier.isOwner(1L, 2L)).thenReturn(true);
         when(counselCaseSearch.search("연차", 3))
-                .thenThrow(new IllegalStateException("embedding api key sk-secret rejected by https://api.example.com"));
+                .thenThrow(
+                        new IllegalStateException("embedding api key sk-secret rejected by https://api.example.com")
+                );
         when(rulingSearch.search("연차", 3))
                 .thenThrow(new IllegalArgumentException("jdbc:postgresql://db.internal:5432 refused"));
 
@@ -234,7 +236,8 @@ class SearchToolServiceTest {
     @Test
     @DisplayName("소유자 확인이 던진 런타임 예외도 일반 문구로 바꾸고 검색은 하지 않는다")
     void verifierFailureBecomesGenericToolErrorWithoutSearching() {
-        when(accessVerifier.isOwner(1L, 2L)).thenThrow(new IllegalStateException("mapper binding com.internal.Mapper broken"));
+        when(accessVerifier.isOwner(1L, 2L))
+                .thenThrow(new IllegalStateException("mapper binding com.internal.Mapper broken"));
 
         assertThatThrownBy(() -> tools.searchCases("연차", null, meta(1L, 2L)))
                 .isInstanceOf(SearchToolFailedException.class)

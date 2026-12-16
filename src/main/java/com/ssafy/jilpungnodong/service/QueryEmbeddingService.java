@@ -16,7 +16,6 @@ public class QueryEmbeddingService {
         this.embeddingModel = embeddingModel;
     }
 
-    /** 빈 질문은 임베딩 API 를 부르기 전에 거절한다. */
     public float[] embed(String question) {
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException("검색할 질문이 비어 있습니다.");

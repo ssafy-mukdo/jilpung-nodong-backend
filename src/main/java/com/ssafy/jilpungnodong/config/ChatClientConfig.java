@@ -44,7 +44,12 @@ public class ChatClientConfig {
      * 이 빈도 만들지 않는다. 자동 구성과 같은 프로퍼티 조건이다.
      */
     @Bean
-    @ConditionalOnProperty(prefix = "spring.ai.mcp.client", name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(
+            prefix = "spring.ai.mcp.client",
+            name = "enabled",
+            havingValue = "true",
+            matchIfMissing = true
+    )
     McpChatService mcpChatService(ChatClient.Builder builder, SyncMcpToolCallbackProvider mcpTools) {
         ChatClient chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
         return new McpChatService(chatClient, mcpTools);

@@ -7,6 +7,5 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface McpChatRoomAccessMapper {
 
-    /** room_id 방의 member_id 가 소유자면 true. */
     boolean isOwner(@Param("roomId") long roomId, @Param("memberId") long memberId);
 }

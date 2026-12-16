@@ -20,8 +20,9 @@ import static org.mockito.Mockito.when;
 
 class CollectingToolCallbackTest {
 
-    private static final String RESULT = "{\"items\":[{\"type\":\"FAQ\",\"id\":1,\"sourceName\":\"faq\",\"sourceKey\":\"faq-1\","
-            + "\"title\":\"제목\",\"question\":\"질문\",\"answer\":\"답변\",\"docNo\":null,\"answeredAt\":null,\"similarity\":0.9}]}";
+    private static final String RESULT = "{\"items\":[{\"type\":\"FAQ\",\"id\":1,\"sourceName\":\"faq\","
+            + "\"sourceKey\":\"faq-1\",\"title\":\"제목\",\"question\":\"질문\",\"answer\":\"답변\","
+            + "\"docNo\":null,\"answeredAt\":null,\"similarity\":0.9}]}";
 
     private final ToolCallback delegate = mock(ToolCallback.class);
     private final SourceCollector collector = new SourceCollector();
@@ -107,7 +108,9 @@ class CollectingToolCallbackTest {
         assertThatThrownBy(() -> callback.call("{}", context))
                 .isInstanceOfSatisfying(ToolExecutionException.class, e -> {
                     assertThat(e.getToolDefinition()).isSameAs(definition);
-                    assertThat(e.getCause()).isInstanceOf(RuntimeException.class).hasMessage(CollectingToolCallback.FAILURE_MESSAGE);
+                    assertThat(e.getCause())
+                            .isInstanceOf(RuntimeException.class)
+                            .hasMessage(CollectingToolCallback.FAILURE_MESSAGE);
                     assertThat(e.getMessage()).isEqualTo(CollectingToolCallback.FAILURE_MESSAGE)
                             .doesNotContain("10.0.0.5");
                 });
@@ -127,6 +130,7 @@ class CollectingToolCallbackTest {
         Throwable thrown = catchThrowable(() -> callback.call("{}"));
 
         assertThat(thrown).isInstanceOf(ToolExecutionException.class);
-        assertThat(processor.process((ToolExecutionException) thrown)).isEqualTo(CollectingToolCallback.FAILURE_MESSAGE);
+        assertThat(processor.process((ToolExecutionException) thrown))
+                .isEqualTo(CollectingToolCallback.FAILURE_MESSAGE);
     }
 }

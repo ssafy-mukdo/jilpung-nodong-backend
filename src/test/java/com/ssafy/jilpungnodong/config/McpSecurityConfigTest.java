@@ -116,10 +116,20 @@ class McpSecurityConfigTest {
     void headerWithContextPath() {
         McpInternalToken token = new McpInternalToken("shared-secret");
 
-        HttpRequest toSelf = customize(token, "http://localhost:8080", "/app/mcp", "http://localhost:8080/app/mcp").build();
+        HttpRequest toSelf = customize(
+                token,
+                "http://localhost:8080",
+                "/app/mcp",
+                "http://localhost:8080/app/mcp"
+        ).build();
         assertThat(toSelf.headers().firstValue(McpInternalTokenFilter.HEADER)).contains("shared-secret");
 
-        HttpRequest withoutContext = customize(token, "http://localhost:8080", "/app/mcp", "http://localhost:8080/mcp").build();
+        HttpRequest withoutContext = customize(
+                token,
+                "http://localhost:8080",
+                "/app/mcp",
+                "http://localhost:8080/mcp"
+        ).build();
         assertThat(withoutContext.headers().firstValue(McpInternalTokenFilter.HEADER)).isEmpty();
     }
 

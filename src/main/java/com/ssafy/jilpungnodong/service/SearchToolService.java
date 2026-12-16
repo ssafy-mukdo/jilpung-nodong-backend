@@ -58,25 +58,36 @@ public class SearchToolService {
 
     @McpTool(name = "search_cases", description = """
             Searches Korean labor counseling Q&A (상담 문답 FAQ) for entries similar to the query. \
-            Use this first for practical workplace questions such as wages, dismissal, working hours, leave and severance. \
-            Returns the most similar question/answer pairs as sources; an empty list means nothing relevant was found.""")
+            Use this first for practical workplace questions such as wages, dismissal, working hours, \
+            leave and severance. \
+            Returns the most similar question/answer pairs as sources; \
+            an empty list means nothing relevant was found.""")
     public SearchToolResult searchCases(
-            @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true) String query,
-            @McpToolParam(description = "Maximum number of results, 1 to 5 (default 3).", required = false) Integer limit,
+            @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true)
+            String query,
+            @McpToolParam(description = "Maximum number of results, 1 to 5 (default 3).", required = false)
+            Integer limit,
             McpMeta meta
     ) {
         authorize(meta);
-        List<FaqMatch> matches = guarded("search_cases", query, () -> counselCaseSearch.search(query, clampLimit(limit)));
+        List<FaqMatch> matches = guarded(
+                "search_cases",
+                query,
+                () -> counselCaseSearch.search(query, clampLimit(limit))
+        );
         return new SearchToolResult(matches.stream().map(SearchToolService::toItem).toList());
     }
 
     @McpTool(name = "search_rulings", description = """
             Searches Korean Ministry of Employment and Labor administrative interpretations (고용노동부 질의회시) \
             for entries similar to the query. Use this when the question needs a legal interpretation or judgment \
-            of how a labor law applies. Returns the most similar rulings as sources; an empty list means nothing relevant was found.""")
+            of how a labor law applies. Returns the most similar rulings as sources; \
+            an empty list means nothing relevant was found.""")
     public SearchToolResult searchRulings(
-            @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true) String query,
-            @McpToolParam(description = "Maximum number of results, 1 to 5 (default 3).", required = false) Integer limit,
+            @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true)
+            String query,
+            @McpToolParam(description = "Maximum number of results, 1 to 5 (default 3).", required = false)
+            Integer limit,
             McpMeta meta
     ) {
         authorize(meta);
