@@ -1,7 +1,6 @@
 package com.ssafy.jilpungnodong.service.search;
 
 import com.ssafy.jilpungnodong.dto.search.CaseMatch;
-import com.ssafy.jilpungnodong.ingest.SearchProperties;
 import com.ssafy.jilpungnodong.mapper.ConsultationCaseMapper;
 
 import java.util.List;

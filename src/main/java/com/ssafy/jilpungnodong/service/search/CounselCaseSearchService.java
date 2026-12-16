@@ -1,7 +1,6 @@
 package com.ssafy.jilpungnodong.service.search;
 
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
-import com.ssafy.jilpungnodong.ingest.SearchProperties;
 import com.ssafy.jilpungnodong.mapper.FaqMapper;
 
 import java.util.List;
