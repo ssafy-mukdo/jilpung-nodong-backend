@@ -19,6 +19,11 @@ spring:
       max-retries: 5
       embedding:
         model: text-embedding-3-small
+    mcp:
+      # 도구 서버(/mcp). 같은 프로세스의 채팅이 루프백으로 호출한다. 프로토콜은 명시하지 않으면 SSE 로 떨어진다.
+      server:
+        name: jilpung-tools
+        protocol: STREAMABLE
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
@@ -32,6 +37,10 @@ jwt:
   refresh-token-ttl: ${JWT_REFRESH_TOKEN_TTL:7d}
   cookie-secure: ${COOKIE_SECURE:false}
   allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}
+
+# /mcp 내부 호출용 공유 토큰. 비워 두면 기동 때마다 무작위로 만들어 같은 프로세스의 루프백만 통과한다.
+mcp:
+  internal-token: ${MCP_INTERNAL_TOKEN:}
 
 # CSV 임베딩 적재. 평소에는 꺼 둔다(enabled=false이면 실행 빈 자체가 생성되지 않음).
 # 켤 때는 --ingest.enabled=true --ingest.faq-file=... 처럼 실행 인자로 넘긴다.
