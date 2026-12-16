@@ -8,6 +8,17 @@ spring:
   sql:
     init:
       mode: never
+  ai:
+    openai:
+      api-key: ${GMS_KEY}
+      # SDK가 base-url 뒤에 "embeddings"만 붙이므로 /v1까지 포함해야 한다.
+      base-url: https://gms.ssafy.io/gmsapi/api.openai.com/v1
+      # 재시도는 SDK 계층(429/5xx/IO 오류, 지수 백오프)에서 한다. 직접 재시도를 또 만들지 않는다.
+      # 예외: SDK 재시도를 다 쓰고도 429 로 실패한 경우에만, 적재 코드가 한참 쉬었다가 같은 배치를 다시 보낸다
+      # (ingest.rate-limit-cooldown, ingest.rate-limit-retries 참고).
+      max-retries: 5
+      embedding:
+        model: text-embedding-3-small
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
@@ -21,3 +32,19 @@ jwt:
   refresh-token-ttl: ${JWT_REFRESH_TOKEN_TTL:7d}
   cookie-secure: ${COOKIE_SECURE:false}
   allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}
+
+# CSV 임베딩 적재. 평소에는 꺼 둔다(enabled=false이면 실행 빈 자체가 생성되지 않음).
+# 켤 때는 --ingest.enabled=true --ingest.faq-file=... 처럼 실행 인자로 넘긴다.
+# 적재 중에도 웹 서버가 같이 뜨므로, 이미 떠 있는 서버와 포트가 겹치지 않게 --server.port=0 을 함께 준다.
+ingest:
+  enabled: false
+  batch-size: 20
+  batch-delay: 500ms
+  # SDK 재시도(spring.ai.openai.max-retries)까지 다 쓰고도 429(요청 한도 초과)로 실패했을 때의 마지막 대응.
+  # rate-limit-cooldown 만큼 쉰 뒤 같은 배치를 rate-limit-retries 번까지 다시 보낸다. 그래도 실패하면 적재를 멈춘다.
+  # 429 가 아닌 오류는 쉬지 않고 바로 멈춘다. 재시도 없이 바로 멈추게 하려면 rate-limit-retries 를 0 으로 둔다.
+  rate-limit-cooldown: 60s
+  rate-limit-retries: 2
+  embedding-dimension: 1536
+  # 임시: 질의회시(행정해석) 출처 이름이 확정되기 전까지 쓰는 값
+  case-source-name: moel-labor-portal-ruling

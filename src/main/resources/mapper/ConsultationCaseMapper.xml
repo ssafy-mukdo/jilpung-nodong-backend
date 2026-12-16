@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ssafy.jilpungnodong.mapper.ConsultationCaseMapper">
+    <!-- 상담 사례에는 검수(reviewed_at) 개념이 없어 reviewed 는 항상 false 다. -->
+    <select id="findEmbeddingStates" resultType="com.ssafy.jilpungnodong.dto.ingest.EmbeddingState">
+        SELECT source_key, embedding_input_hash, embedding_model, (embedding IS NOT NULL) AS embedding_present,
+               false AS reviewed
+        FROM consultation_case
+        WHERE source_name = #{sourceName}
+          AND source_key IN
+        <foreach collection="sourceKeys" item="key" open="(" separator="," close=")">#{key}</foreach>
+    </select>
+
+    <!-- 사람이 관리하는 active/excluded_reason 은 SET 에 넣지 않는다. -->
+    <insert id="upsert">
+        INSERT INTO consultation_case (source_name, source_key, title, question, answer, answered_at, doc_no,
+                                       source_metadata, embedding_model, embedding_input_hash, embedding_input, embedding)
+        VALUES (#{sourceName}, #{sourceKey}, #{title}, #{question}, #{answer}, #{answeredAt}, #{docNo},
+                CAST(#{sourceMetadata} AS jsonb), #{embeddingModel}, #{embeddingInputHash}, #{embeddingInput},
+                CAST(#{embedding, typeHandler=com.ssafy.jilpungnodong.mapper.typehandler.VectorTypeHandler} AS vector))
+        ON CONFLICT (source_name, source_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            question = EXCLUDED.question,
+            answer = EXCLUDED.answer,
+            answered_at = EXCLUDED.answered_at,
+            doc_no = EXCLUDED.doc_no,
+            source_metadata = consultation_case.source_metadata || EXCLUDED.source_metadata,
+            embedding_model = EXCLUDED.embedding_model,
+            embedding_input_hash = EXCLUDED.embedding_input_hash,
+            embedding_input = EXCLUDED.embedding_input,
+            embedding = EXCLUDED.embedding
+    </insert>
+
+    <!--
+        바뀐 게 없는 행은 UPDATE 하지 않는다(불필요한 쓰기 방지).
+        source_metadata 는 키를 덮어쓰며 합치므로, 새 값이 이미 모두 들어 있으면(@>) 바뀐 게 없는 것이다.
+        영향받은 행이 0건이면 "이미 같은 내용"이다.
+    -->
+    <update id="updateBody">
+        UPDATE consultation_case
+        SET title = #{title},
+            question = #{question},
+            answer = #{answer},
+            answered_at = #{answeredAt},
+            doc_no = #{docNo},
+            source_metadata = source_metadata || CAST(#{sourceMetadata} AS jsonb)
+        WHERE source_name = #{sourceName} AND source_key = #{sourceKey}
+          AND ((title, question, answer, answered_at, doc_no)
+                   IS DISTINCT FROM (#{title}, #{question}, #{answer}, #{answeredAt}, #{docNo})
+               OR NOT (source_metadata @&gt; CAST(#{sourceMetadata} AS jsonb)))
+    </update>
+
+    <!--
+        안쪽: 거리(<=>)만으로 정렬하고 LIMIT 한다. HNSW 인덱스가 쓰이는 형태다.
+        바깥: 안쪽에서 뽑힌 k건 "안에서의" 순서만 거리, case_id 순으로 고정한다.
+        "ORDER BY embedding <=> q, case_id LIMIT k"를 한 번에 쓰면 PostgreSQL 16에서는
+        HNSW 인덱스를 못 타고 전체를 정렬한다(EXPLAIN ANALYZE로 확인, 2026-12-15).
+
+        주의: HNSW 는 근사 검색이라, 경계에서 거리가 같은 행 중 어느 것이 k건에 들어올지는 고정되지 않는다.
+        바깥 정렬은 이미 뽑힌 k건의 순서만 정해 줄 뿐, 누가 뽑히는지는 정해 주지 못한다.
+        또 activeOnly 조건은 후보를 뽑은 뒤에 적용되므로 k건보다 적게 돌아올 수 있다.
+    -->
+    <select id="search" resultType="com.ssafy.jilpungnodong.dto.search.CaseMatch">
+        SELECT case_id, source_name, source_key, title, question, answer, answered_at, doc_no, active,
+               1 - distance AS similarity
+        FROM (
+            SELECT case_id, source_name, source_key, title, question, answer, answered_at, doc_no, active,
+                   embedding &lt;=&gt; CAST(#{queryEmbedding, typeHandler=com.ssafy.jilpungnodong.mapper.typehandler.VectorTypeHandler} AS vector) AS distance
+            FROM consultation_case
+            WHERE embedding IS NOT NULL
+            <if test="activeOnly">
+                AND active = true
+            </if>
+            ORDER BY embedding &lt;=&gt; CAST(#{queryEmbedding, typeHandler=com.ssafy.jilpungnodong.mapper.typehandler.VectorTypeHandler} AS vector)
+            LIMIT #{limit}
+        ) nearest
+        ORDER BY distance, case_id
+    </select>
+</mapper>

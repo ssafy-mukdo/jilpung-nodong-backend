@@ -50,6 +50,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_chat_message_reply
 CREATE INDEX IF NOT EXISTS idx_chat_message_room_created
     ON chat_message (room_id, created_at, message_id);
 
+
+
 -- ===== 임베딩(벡터) 검색 =====
 -- 아래부터는 PostgreSQL + pgvector 전용이다. H2는 vector 타입과 CREATE EXTENSION을 몰라서 실행하지 못한다.
 -- 그래서 테스트용 H2는 이 파일을 실행하지 않는다(src/test/resources/application.yaml의 spring.sql.init.mode=never).
