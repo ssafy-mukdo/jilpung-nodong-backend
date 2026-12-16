@@ -29,10 +29,12 @@ public final class McpSelfEndpointMatcher {
         if (self == null || hasEncodedPathTricks(target)) {
             return false;
         }
+
         URI normalized = normalize(target);
         if (normalized == null) {
             return false;
         }
+
         return self.getScheme().equalsIgnoreCase(normalized.getScheme())
                 && self.getHost().equalsIgnoreCase(normalized.getHost())
                 && port(self) == port(normalized)
@@ -43,20 +45,24 @@ public final class McpSelfEndpointMatcher {
         if (origin == null || origin.isBlank() || endpoint == null || endpoint.isBlank()) {
             return null;
         }
+
         try {
             URI base = normalize(URI.create(origin.trim()));
             if (base == null || hasEncodedPathTricks(base)) {
                 return null;
             }
+
             URI endpointUri = URI.create(endpoint.trim());
             if (hasEncodedPathTricks(endpointUri)) {
                 return null;
             }
+
             URI resolved = normalize(base.resolve(endpointUri));
             // 엔드포인트가 비거나 / 뿐이면 어떤 경로든 자기 자신이 되므로 아무것도 자기 자신으로 보지 않는다.
             if (resolved == null || trimTrailingSlash(resolved.getPath()).isEmpty()) {
                 return null;
             }
+
             return resolved;
         } catch (IllegalArgumentException e) {
             return null;
@@ -68,10 +74,12 @@ public final class McpSelfEndpointMatcher {
         if (uri == null || uri.getScheme() == null || uri.getHost() == null) {
             return null;
         }
+
         String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("http") && !scheme.equals("https")) {
             return null;
         }
+
         return uri.normalize();
     }
 
@@ -81,6 +89,7 @@ public final class McpSelfEndpointMatcher {
         if (rawPath == null) {
             return false;
         }
+
         String lower = rawPath.toLowerCase(Locale.ROOT);
         return lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c");
     }
@@ -104,6 +113,7 @@ public final class McpSelfEndpointMatcher {
         while (end > 0 && path.charAt(end - 1) == '/') {
             end--;
         }
+
         return path == null ? "" : path.substring(0, end);
     }
 }

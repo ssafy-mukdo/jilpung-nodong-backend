@@ -76,7 +76,9 @@ class CollectingToolCallbackTest {
     void propagatesExceptions() {
         ToolContext context = new ToolContext(Map.of());
         when(delegate.call("{}", context)).thenThrow(new ToolExecutionException(
-                mock(ToolDefinition.class), new IllegalStateException("실패")));
+                mock(ToolDefinition.class),
+                new IllegalStateException("실패")
+        ));
 
         assertThatThrownBy(() -> callback.call("{}", context)).isInstanceOf(ToolExecutionException.class);
         assertThat(collector.snapshot()).isEmpty();
@@ -87,7 +89,9 @@ class CollectingToolCallbackTest {
     void propagatesToolExecutionExceptionAsIs() {
         ToolContext context = new ToolContext(Map.of());
         ToolExecutionException original = new ToolExecutionException(
-                mock(ToolDefinition.class), new IllegalStateException("이 채팅방에 접근할 수 없어 검색하지 않았습니다."));
+                mock(ToolDefinition.class),
+                new IllegalStateException("이 채팅방에 접근할 수 없어 검색하지 않았습니다.")
+        );
         when(delegate.call("{}", context)).thenThrow(original);
 
         assertThatThrownBy(() -> callback.call("{}", context)).isSameAs(original);

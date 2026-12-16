@@ -37,6 +37,7 @@ public class McpSecurityConfig {
         if (token.generated()) {
             log.info("mcp.internal-token 이 비어 있어 무작위 토큰을 생성했습니다(이 프로세스의 /mcp 루프백 전용).");
         }
+
         return token;
     }
 
@@ -57,6 +58,7 @@ public class McpSecurityConfig {
     ) throws Exception {
         // 잘못된 경로 설정은 http 를 건드리기 전에 기동 단계에서 막는다.
         String[] patterns = matcherPatterns(mcpEndpoint, sseEndpoint, sseMessageEndpoint);
+
         http
                 .securityMatcher(patterns)
                 .csrf(AbstractHttpConfigurer::disable)
@@ -68,6 +70,7 @@ public class McpSecurityConfig {
                 .authorizeHttpRequests(auth -> auth.anyRequest().hasRole(McpInternalTokenFilter.ROLE))
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .addFilterBefore(new McpInternalTokenFilter(token), BasicAuthenticationFilter.class);
+
         return http.build();
     }
 
@@ -89,6 +92,7 @@ public class McpSecurityConfig {
         while (endpoint.endsWith("/")) {
             endpoint = endpoint.substring(0, endpoint.length() - 1);
         }
+
         if (endpoint.isEmpty()) {
             // 끝의 / 를 뺀 결과가 비었다는 건 원래 값이 비었거나 "/" 뿐이었다는 뜻이다.
             if (required || !(configured == null || configured.isBlank())) {
@@ -97,6 +101,7 @@ public class McpSecurityConfig {
             }
             return;
         }
+
         if (!endpoint.startsWith("/")) {
             endpoint = "/" + endpoint;
         }

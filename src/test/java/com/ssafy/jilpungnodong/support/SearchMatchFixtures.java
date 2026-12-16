@@ -27,6 +27,7 @@ public final class SearchMatchFixtures {
         ReflectionTestUtils.setField(match, "answer", answer);
         ReflectionTestUtils.setField(match, "active", true);
         ReflectionTestUtils.setField(match, "similarity", similarity);
+
         return match;
     }
 
@@ -42,6 +43,7 @@ public final class SearchMatchFixtures {
         ReflectionTestUtils.setField(match, "docNo", "근로기준정책과-" + caseId);
         ReflectionTestUtils.setField(match, "active", true);
         ReflectionTestUtils.setField(match, "similarity", similarity);
+
         return match;
     }
 

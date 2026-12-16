@@ -47,6 +47,7 @@ public class McpClientShutdownLifecycle implements SmartLifecycle {
         if (toClose == null) {
             return;
         }
+
         for (McpSyncClient client : toClose) {
             try {
                 client.closeGracefully();

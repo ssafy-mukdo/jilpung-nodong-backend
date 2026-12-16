@@ -56,12 +56,15 @@ public class SearchToolService {
         this.accessVerifier = accessVerifier;
     }
 
-    @McpTool(name = "search_cases", description = """
-            Searches Korean labor counseling Q&A (상담 문답 FAQ) for entries similar to the query. \
-            Use this first for practical workplace questions such as wages, dismissal, working hours, \
-            leave and severance. \
-            Returns the most similar question/answer pairs as sources; \
-            an empty list means nothing relevant was found.""")
+    @McpTool(
+            name = "search_cases",
+            description = """
+                    Searches Korean labor counseling Q&A (상담 문답 FAQ) for entries similar to the query. \
+                    Use this first for practical workplace questions such as wages, dismissal, working hours, \
+                    leave and severance. \
+                    Returns the most similar question/answer pairs as sources; \
+                    an empty list means nothing relevant was found."""
+    )
     public SearchToolResult searchCases(
             @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true)
             String query,
@@ -70,19 +73,24 @@ public class SearchToolService {
             McpMeta meta
     ) {
         authorize(meta);
+
         List<FaqMatch> matches = guarded(
                 "search_cases",
                 query,
                 () -> counselCaseSearch.search(query, clampLimit(limit))
         );
+
         return new SearchToolResult(matches.stream().map(SearchToolService::toItem).toList());
     }
 
-    @McpTool(name = "search_rulings", description = """
-            Searches Korean Ministry of Employment and Labor administrative interpretations (고용노동부 질의회시) \
-            for entries similar to the query. Use this when the question needs a legal interpretation or judgment \
-            of how a labor law applies. Returns the most similar rulings as sources; \
-            an empty list means nothing relevant was found.""")
+    @McpTool(
+            name = "search_rulings",
+            description = """
+                    Searches Korean Ministry of Employment and Labor administrative interpretations (고용노동부 질의회시) \
+                    for entries similar to the query. Use this when the question needs a legal interpretation or \
+                    judgment of how a labor law applies. Returns the most similar rulings as sources; \
+                    an empty list means nothing relevant was found."""
+    )
     public SearchToolResult searchRulings(
             @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true)
             String query,
@@ -91,15 +99,18 @@ public class SearchToolService {
             McpMeta meta
     ) {
         authorize(meta);
+
         List<CaseMatch> matches = guarded("search_rulings", query, () -> rulingSearch.search(query, clampLimit(limit)));
+
         return new SearchToolResult(matches.stream().map(SearchToolService::toItem).toList());
     }
 
-    /** 소유자 확인을 마친 뒤에 부른다. 빈 검색어를 거절하고, 검색 중 던져진 예기치 않은 런타임 예외를 일반 문구로 바꾼다. */
+    /** 소유자 확인을 마친 뒤에 부른다. 검색 중 던져진 예기치 않은 런타임 예외를 일반 문구로 바꾼다. */
     private static <T> List<T> guarded(String tool, String query, Supplier<List<T>> search) {
         if (query == null || query.isBlank()) {
             throw new SearchToolFailedException(BLANK_QUERY_MESSAGE);
         }
+
         try {
             return search.get();
         } catch (SearchToolFailedException e) {
@@ -115,8 +126,10 @@ public class SearchToolService {
         if (meta == null || meta.meta() == null) {
             throw new SearchToolFailedException("채팅방 정보가 없어 검색할 수 없습니다.");
         }
+
         long roomId = positiveId(meta.get("roomId"), "roomId");
         long memberId = positiveId(meta.get("memberId"), "memberId");
+
         boolean owner;
         try {
             owner = accessVerifier.isOwner(roomId, memberId);
@@ -125,6 +138,7 @@ public class SearchToolService {
             log.error("MCP 검색 도구의 소유자 확인이 실패했습니다. roomId={}, memberId={}", roomId, memberId, e);
             throw new SearchToolFailedException(SEARCH_FAILED_MESSAGE);
         }
+
         if (!owner) {
             // 로그에는 값 외의 정보를 남기지 않는다. 모델에게는 방이 있는지 여부도 알리지 않는다.
             log.warn("MCP 검색 도구가 소유자가 아닌 요청을 거부했습니다. roomId={}, memberId={}", roomId, memberId);
@@ -154,6 +168,7 @@ public class SearchToolService {
         if (text == null || text.codePointCount(0, text.length()) <= MAX_ANSWER_CHARS) {
             return text;
         }
+
         // 서로게이트 쌍 중간에서 자르지 않도록 코드 포인트 기준으로 자른다.
         int end = text.offsetByCodePoints(0, MAX_ANSWER_CHARS);
         return text.substring(0, end) + TRUNCATED_SUFFIX;
@@ -170,7 +185,8 @@ public class SearchToolService {
                 truncate(match.getAnswer()),
                 null,
                 null,
-                match.getSimilarity());
+                match.getSimilarity()
+        );
     }
 
     private static SourceItem toItem(CaseMatch match) {
@@ -184,6 +200,7 @@ public class SearchToolService {
                 truncate(match.getAnswer()),
                 match.getDocNo(),
                 match.getAnsweredAt() == null ? null : match.getAnsweredAt().toString(),
-                match.getSimilarity());
+                match.getSimilarity()
+        );
     }
 }

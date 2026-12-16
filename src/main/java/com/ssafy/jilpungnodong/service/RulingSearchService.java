@@ -33,6 +33,7 @@ public class RulingSearchService {
 
     public List<CaseMatch> search(String question, int limit) {
         float[] embedding = queryEmbedding.embed(question);
+
         return consultationCaseMapper.search(embedding, limit, true).stream()
                 .filter(match -> match.getSimilarity() >= properties.caseSimilarityThreshold())
                 .toList();

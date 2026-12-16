@@ -24,27 +24,39 @@ class McpSecurityConfigTest {
     @DisplayName("기본 설정이면 Streamable(/mcp), SSE(/sse), SSE 메시지(/mcp/message) 경로와 하위 경로를 모두 잡는다")
     void defaultPatterns() {
         assertThat(McpSecurityConfig.matcherPatterns("/mcp", "/sse", "/mcp/message")).containsExactly(
-                "/mcp", "/mcp/**",
-                "/sse", "/sse/**",
-                "/mcp/message", "/mcp/message/**");
+                "/mcp",
+                "/mcp/**",
+                "/sse",
+                "/sse/**",
+                "/mcp/message",
+                "/mcp/message/**"
+        );
     }
 
     @Test
     @DisplayName("엔드포인트를 바꾸면 바뀐 경로를 잡는다")
     void patternsFollowCustomEndpoints() {
         assertThat(McpSecurityConfig.matcherPatterns("/custom-mcp", "/events", "/custom-mcp/msg")).containsExactly(
-                "/custom-mcp", "/custom-mcp/**",
-                "/events", "/events/**",
-                "/custom-mcp/msg", "/custom-mcp/msg/**");
+                "/custom-mcp",
+                "/custom-mcp/**",
+                "/events",
+                "/events/**",
+                "/custom-mcp/msg",
+                "/custom-mcp/msg/**"
+        );
     }
 
     @Test
     @DisplayName("끝의 / 는 빼고 앞의 / 가 없으면 붙인다")
     void patternsNormalizeSlashes() {
         assertThat(McpSecurityConfig.matcherPatterns("/mcp/", "sse", "  /api/mcp// ")).containsExactly(
-                "/mcp", "/mcp/**",
-                "/sse", "/sse/**",
-                "/api/mcp", "/api/mcp/**");
+                "/mcp",
+                "/mcp/**",
+                "/sse",
+                "/sse/**",
+                "/api/mcp",
+                "/api/mcp/**"
+        );
     }
 
     @Test
@@ -89,8 +101,12 @@ class McpSecurityConfigTest {
     void filterChainFailsFastBeforeTouchingHttp() {
         // http 로 null 을 넘겨도 NPE 가 아니라 IllegalStateException 이어야 한다 = 검증이 http 사용보다 먼저다.
         assertThatThrownBy(() -> config.mcpSecurityFilterChain(
-                null, new McpInternalToken("shared-secret"), "/", "/sse", "/mcp/message"))
-                .isInstanceOf(IllegalStateException.class)
+                null,
+                new McpInternalToken("shared-secret"),
+                "/",
+                "/sse",
+                "/mcp/message"
+        )).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("mcp-endpoint");
     }
 
@@ -99,6 +115,7 @@ class McpSecurityConfigTest {
                 config.mcpInternalAuthCustomizer(token, new McpSelfEndpointMatcher(origin, selfEndpoint));
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(target));
         customizer.customize(builder, "POST", URI.create(target), "{}", null);
+
         return builder;
     }
 
@@ -144,7 +161,8 @@ class McpSecurityConfigTest {
                 "https://localhost:8080/mcp",
                 "http://localhost:8080/api/v1/members/me",
                 "http://localhost:8080/mcp/%2e%2e/api",
-                "http://localhost:8080/mcpx"}) {
+                "http://localhost:8080/mcpx"
+        }) {
             HttpRequest request = customize(token, "http://localhost:8080", "/mcp", target).build();
             assertThat(request.headers().firstValue(McpInternalTokenFilter.HEADER)).as(target).isEmpty();
         }

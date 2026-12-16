@@ -57,6 +57,7 @@ class SearchToolServiceTest {
         Map<String, Object> map = new HashMap<>();
         map.put("roomId", roomId);
         map.put("memberId", memberId);
+
         return new McpMeta(map);
     }
 
@@ -146,7 +147,8 @@ class SearchToolServiceTest {
                 meta(1L, -3L),
                 meta(1.5, 2L),
                 meta(1L, 2.5f),
-                meta(null, 2L));
+                meta(null, 2L)
+        );
 
         for (McpMeta m : invalid) {
             assertThatThrownBy(() -> tools.searchCases("연차", 3, m))

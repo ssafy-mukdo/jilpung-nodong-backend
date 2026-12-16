@@ -9,7 +9,7 @@ import java.util.Map;
 
 /**
  * 한 번의 질문(요청) 동안 MCP 도구가 돌려준 출처를 모은다. 도구 호출은 스트리밍 스레드에서 일어나므로 동기화한다.
- * (type, id) 가 같은 출처는 한 번만 담고, 처음 나온 순서를 유지한다. 요청마다 새로 만들어 쓴다.
+ * 요청마다 새로 만들어 쓴다.
  */
 public final class SourceCollector {
 

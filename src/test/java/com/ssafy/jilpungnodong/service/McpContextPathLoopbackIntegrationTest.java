@@ -58,8 +58,10 @@ class McpContextPathLoopbackIntegrationTest {
         registry.add("spring.ai.mcp.client.initialized", () -> "false");
         registry.add("spring.ai.mcp.client.streamable-http.connections.self.url", () -> "http://localhost:" + PORT);
         // application.yaml 과 같은 식. 테스트 yaml 이 main yaml 을 가려서 여기서 직접 준다.
-        registry.add("spring.ai.mcp.client.streamable-http.connections.self.endpoint",
-                () -> "${server.servlet.context-path:}${spring.ai.mcp.server.streamable-http.mcp-endpoint:/mcp}");
+        registry.add(
+                "spring.ai.mcp.client.streamable-http.connections.self.endpoint",
+                () -> "${server.servlet.context-path:}${spring.ai.mcp.server.streamable-http.mcp-endpoint:/mcp}"
+        );
     }
 
     @MockitoBean CounselCaseSearchService counselCaseSearch;
@@ -79,6 +81,7 @@ class McpContextPathLoopbackIntegrationTest {
         if (token != null) {
             request.header(McpInternalTokenFilter.HEADER, token);
         }
+
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode();
     }
 
@@ -95,8 +98,12 @@ class McpContextPathLoopbackIntegrationTest {
     @DisplayName("컨텍스트 경로 아래에서도 JWT 체인은 그대로라 /app/api/v1 은 인증 없이 401 이다")
     void apiStillRequiresJwt() throws Exception {
         HttpResponse<String> response = http.send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/app/api/v1/members/me")).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
+                HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/app/api/v1/members/me"))
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+
         assertThat(response.statusCode()).isEqualTo(401);
     }
 
@@ -108,7 +115,8 @@ class McpContextPathLoopbackIntegrationTest {
 
         when(accessVerifier.isOwner(101L, 7L)).thenReturn(true);
         when(counselCaseSearch.search("연차 수당", 2)).thenReturn(List.of(
-                faq(1L, "연차 수당", "연차를 쓰지 않으면 수당을 받을 수 있습니다.", 0.91)));
+                faq(1L, "연차 수당", "연차를 쓰지 않으면 수당을 받을 수 있습니다.", 0.91)
+        ));
         SourceCollector collector = new SourceCollector();
         ToolCallback callback = Arrays.stream(provider.getToolCallbacks())
                 .filter(c -> c.getToolDefinition().name().equals("search_cases"))
@@ -116,7 +124,8 @@ class McpContextPathLoopbackIntegrationTest {
 
         String result = new CollectingToolCallback(callback, collector).call(
                 "{\"query\":\"연차 수당\",\"limit\":2}",
-                new ToolContext(Map.of("roomId", 101L, "memberId", 7L)));
+                new ToolContext(Map.of("roomId", 101L, "memberId", 7L))
+        );
 
         assertThat(result).contains("연차 수당");
         verify(accessVerifier).isOwner(101L, 7L);

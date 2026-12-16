@@ -45,6 +45,7 @@ public class McpChatService {
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException("질문이 비어 있습니다.");
         }
+
         SourceCollector collector = new SourceCollector();
         Flux<String> content = Flux.defer(() -> {
             ToolCallback[] tools = Arrays.stream(mcpTools.getToolCallbacks())
@@ -57,6 +58,7 @@ public class McpChatService {
                     .stream()
                     .content();
         });
+
         return new AssistantStream(content, collector);
     }
 }

@@ -34,9 +34,13 @@ public class McpInternalTokenFilter extends OncePerRequestFilter {
         if (token.matches(request.getHeader(HEADER))) {
             SecurityContext context = SecurityContextHolder.createEmptyContext();
             context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
-                    "mcp-internal", null, List.of(new SimpleGrantedAuthority("ROLE_" + ROLE))));
+                    "mcp-internal",
+                    null,
+                    List.of(new SimpleGrantedAuthority("ROLE_" + ROLE))
+            ));
             SecurityContextHolder.setContext(context);
         }
+
         chain.doFilter(request, response);
     }
 

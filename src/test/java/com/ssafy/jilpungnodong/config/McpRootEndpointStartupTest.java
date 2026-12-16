@@ -20,9 +20,7 @@ class McpRootEndpointStartupTest {
     private ConfigurableApplicationContext run(String mcpEndpoint) {
         return new SpringApplicationBuilder(JilpungNodongBackendApplication.class)
                 .web(WebApplicationType.SERVLET)
-                .properties(
-                        "server.port=0",
-                        "spring.ai.mcp.server.streamable-http.mcp-endpoint=" + mcpEndpoint)
+                .properties("server.port=0", "spring.ai.mcp.server.streamable-http.mcp-endpoint=" + mcpEndpoint)
                 .run();
     }
 

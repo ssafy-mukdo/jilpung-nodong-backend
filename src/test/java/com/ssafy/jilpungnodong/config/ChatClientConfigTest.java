@@ -18,7 +18,10 @@ class ChatClientConfigTest {
     }
 
     private static McpSchema.Tool tool(String name) {
-        return McpSchema.Tool.builder().name(name).description("테스트용 도구").build();
+        return McpSchema.Tool.builder()
+                .name(name)
+                .description("테스트용 도구")
+                .build();
     }
 
     @Test
@@ -43,7 +46,9 @@ class ChatClientConfigTest {
     void missingInfoIsRejected() {
         assertThat(filter.test(null, tool("search_cases"))).isFalse();
         assertThat(filter.test(connection(null), tool("search_cases"))).isFalse();
-        assertThat(filter.test(new McpConnectionInfo(null, new McpSchema.Implementation("client", "1"), null),
-                tool("search_cases"))).isFalse();
+        assertThat(filter.test(
+                new McpConnectionInfo(null, new McpSchema.Implementation("client", "1"), null),
+                tool("search_cases")
+        )).isFalse();
     }
 }

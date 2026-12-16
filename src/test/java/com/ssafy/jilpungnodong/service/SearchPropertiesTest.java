@@ -25,8 +25,10 @@ class SearchPropertiesTest {
     @DisplayName("설정한 임계값을 읽는다")
     void bindsValues() {
         SearchProperties properties = bind(Map.of(
-                "search.faq-similarity-threshold", "0.7",
-                "search.case-similarity-threshold", "0.5"
+                "search.faq-similarity-threshold",
+                "0.7",
+                "search.case-similarity-threshold",
+                "0.5"
         ));
 
         assertThat(properties.faqSimilarityThreshold()).isEqualTo(0.7);

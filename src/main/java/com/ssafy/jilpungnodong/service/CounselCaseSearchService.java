@@ -32,6 +32,7 @@ public class CounselCaseSearchService {
 
     public List<FaqMatch> search(String question, int limit) {
         float[] embedding = queryEmbedding.embed(question);
+
         return faqMapper.search(embedding, limit, false).stream()
                 .filter(match -> match.getSimilarity() >= properties.faqSimilarityThreshold())
                 .toList();

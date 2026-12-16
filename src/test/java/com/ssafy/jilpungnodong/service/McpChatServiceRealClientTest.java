@@ -38,7 +38,8 @@ class McpChatServiceRealClientTest {
         // Spring AI 2.0 의 ChatClient 는 모델의 기본 옵션(getOptions)을 복사해 요청 옵션을 만든다.
         when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
         when(chatModel.stream(any(Prompt.class))).thenReturn(
-                Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("안녕하세요"))))));
+                Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("안녕하세요")))))
+        );
 
         ToolCallback searchCases = mock(ToolCallback.class);
         ToolDefinition definition = mock(ToolDefinition.class);

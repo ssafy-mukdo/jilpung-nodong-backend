@@ -95,6 +95,7 @@ class McpLoopbackIntegrationTest {
      */
     @TestConfiguration
     static class ScriptedModelConfig {
+
         @Bean
         @Primary
         ScriptedChatModel scriptedChatModel() {
@@ -126,6 +127,7 @@ class McpLoopbackIntegrationTest {
         public Flux<ChatResponse> stream(Prompt prompt) {
             streamCount.incrementAndGet();
             prompts.add(prompt);
+
             if (hasToolResponse(prompt)) {
                 return Flux.fromIterable(FINAL_CHUNKS).map(ScriptedChatModel::finalAnswer);
             }
@@ -218,8 +220,12 @@ class McpLoopbackIntegrationTest {
     @DisplayName("기존 /api/v1 은 그대로 JWT 체인이 막아 인증 없이는 401 이다")
     void apiStillRequiresJwt() throws Exception {
         HttpResponse<String> response = http.send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/api/v1/members/me")).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
+                HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/api/v1/members/me"))
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+
         assertThat(response.statusCode()).isEqualTo(401);
     }
 
@@ -232,8 +238,12 @@ class McpLoopbackIntegrationTest {
         // 이 JWT 가 JWT 체인에서는 유효하다는 것을 먼저 확인한다(401 이 아니면 인증된 것). 아니면 아래 401 은 의미가 없다.
         HttpResponse<String> api = http.send(
                 HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/api/v1/members/me"))
-                        .header("Authorization", bearer).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
+                        .header("Authorization", bearer)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+
         assertThat(api.statusCode()).isNotEqualTo(401);
 
         assertThat(postInitialize(null, bearer).statusCode()).isEqualTo(401);
@@ -269,7 +279,8 @@ class McpLoopbackIntegrationTest {
         when(accessVerifier.isOwner(101L, 7L)).thenReturn(true);
         when(counselCaseSearch.search("연차 수당", 2)).thenReturn(List.of(
                 faq(1L, "연차 수당", "연차를 쓰지 않으면 수당을 받을 수 있습니다.", 0.91),
-                faq(2L, "연차 사용", "연차는 근로자가 청구한 시기에 줍니다.", 0.85)));
+                faq(2L, "연차 사용", "연차는 근로자가 청구한 시기에 줍니다.", 0.85)
+        ));
 
         AssistantStream result = assistant.stream(101L, 7L, "연차 수당은 어떻게 받나요?");
         List<String> chunks = result.content().collectList().block(Duration.ofSeconds(60));
@@ -284,9 +295,7 @@ class McpLoopbackIntegrationTest {
         verify(counselCaseSearch, times(1)).search("연차 수당", 2);
         verify(rulingSearch, never()).search(anyString(), anyInt());
         assertThat(result.sources().snapshot()).extracting(SourceItem::type, SourceItem::id, SourceItem::sourceName)
-                .containsExactly(
-                        tuple("FAQ", 1L, "faq"),
-                        tuple("FAQ", 2L, "faq"));
+                .containsExactly(tuple("FAQ", 1L, "faq"), tuple("FAQ", 2L, "faq"));
 
         // 모델은 두 번 불렸다(도구 호출 라운드, 최종 답변 라운드). 어느 경로(call, stream)인지는 스텁이 센다.
         List<Prompt> prompts = model.prompts();
@@ -318,11 +327,14 @@ class McpLoopbackIntegrationTest {
         when(accessVerifier.isOwner(101L, 7L)).thenReturn(true);
         when(counselCaseSearch.search("연차 수당", 2)).thenReturn(List.of(
                 faq(1L, "연차 수당", "연차를 쓰지 않으면 수당을 받을 수 있습니다.", 0.91),
-                faq(2L, "연차 사용", "연차는 근로자가 청구한 시기에 줍니다.", 0.85)));
+                faq(2L, "연차 사용", "연차는 근로자가 청구한 시기에 줍니다.", 0.85)
+        ));
         SourceCollector collector = new SourceCollector();
 
         String result = collecting("search_cases", collector).call(
-                "{\"query\":\"연차 수당\",\"limit\":2}", context(101L, 7L));
+                "{\"query\":\"연차 수당\",\"limit\":2}",
+                context(101L, 7L)
+        );
 
         // 클라이언트 콜백이 돌려주는 모양: content 배열이고, text 안에 SearchToolResult JSON 문자열이 들어 있다.
         assertThat(result).startsWith("[{").contains("\"text\":\"{\\\"items\\\":[");
@@ -330,9 +342,7 @@ class McpLoopbackIntegrationTest {
         verify(counselCaseSearch).search("연차 수당", 2);
         assertThat(result).contains("연차 수당");
         assertThat(collector.snapshot()).extracting(SourceItem::type, SourceItem::id, SourceItem::sourceName)
-                .containsExactly(
-                        tuple("FAQ", 1L, "faq"),
-                        tuple("FAQ", 2L, "faq"));
+                .containsExactly(tuple("FAQ", 1L, "faq"), tuple("FAQ", 2L, "faq"));
     }
 
     @Test
@@ -340,7 +350,8 @@ class McpLoopbackIntegrationTest {
     void searchRulingsThroughLoopback() {
         when(accessVerifier.isOwner(5L, 9L)).thenReturn(true);
         when(rulingSearch.search("해고 예고", 3)).thenReturn(List.of(
-                ruling(30L, "해고 예고", "30일 전에 예고해야 합니다.", 0.77)));
+                ruling(30L, "해고 예고", "30일 전에 예고해야 합니다.", 0.77)
+        ));
         SourceCollector collector = new SourceCollector();
 
         collecting("search_rulings", collector).call("{\"query\":\"해고 예고\"}", context(5L, 9L));
@@ -362,8 +373,9 @@ class McpLoopbackIntegrationTest {
         SourceCollector collector = new SourceCollector();
 
         assertThatThrownBy(() -> collecting("search_cases", collector).call(
-                "{\"query\":\"연차 수당\"}", context(101L, 8L)))
-                .isInstanceOf(ToolExecutionException.class)
+                "{\"query\":\"연차 수당\"}",
+                context(101L, 8L)
+        )).isInstanceOf(ToolExecutionException.class)
                 .hasMessageContaining("접근할 수 없어");
 
         verify(counselCaseSearch, never()).search(anyString(), anyInt());
@@ -376,8 +388,9 @@ class McpLoopbackIntegrationTest {
         SourceCollector collector = new SourceCollector();
 
         assertThatThrownBy(() -> collecting("search_cases", collector).call(
-                "{\"query\":\"연차 수당\"}", new ToolContext(Map.of())))
-                .isInstanceOf(ToolExecutionException.class);
+                "{\"query\":\"연차 수당\"}",
+                new ToolContext(Map.of())
+        )).isInstanceOf(ToolExecutionException.class);
 
         verify(accessVerifier, never()).isOwner(anyLong(), anyLong());
         verify(counselCaseSearch, never()).search(anyString(), anyInt());
@@ -410,6 +423,7 @@ class McpLoopbackIntegrationTest {
         if (bearer != null) {
             request.header("Authorization", bearer);
         }
+
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 

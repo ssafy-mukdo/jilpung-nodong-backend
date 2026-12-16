@@ -65,6 +65,7 @@ class SourceCollectorTest {
         } finally {
             pool.shutdown();
         }
+
         assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
 
         assertThat(collector.snapshot()).hasSize(100);
