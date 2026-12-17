@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
  * 고용노동부 질의회시(행정해석) 검색. MCP 도구 search_rulings 가 쓴다.
  *
  * 판단: active 인 행만 검색한다(activeOnly=true). 질의회시 행이 비활성이 된 데는 제외 사유(excluded_reason)가 있으므로
- * 근거로 내세우지 않는다. FAQ 검색(CounselCaseSearchService)이 비활성 행까지 보는 것과 다르다.
+ * 근거로 내세우지 않는다. FAQ 검색(CounselCaseSearchService)도 같은 기준이다.
  * 유사도(1 - 코사인 거리)가 search.case-similarity-threshold 보다 낮은 행은 버린다.
  */
 @Service

@@ -24,19 +24,19 @@ class CounselCaseSearchServiceTest {
             new CounselCaseSearchService(embedding, faqMapper, new SearchProperties(0.80, 0.60));
 
     @Test
-    @DisplayName("비활성 행까지 보도록 activeOnly=false 로 검색하고 임계값 미만은 버린다")
-    void searchesAllRowsAndFiltersByThreshold() {
+    @DisplayName("활성 행만 보도록 activeOnly=true 로 검색하고 임계값 미만은 버린다")
+    void searchesActiveRowsAndFiltersByThreshold() {
         float[] vector = {1f};
         when(embedding.embed("연차")).thenReturn(vector);
         FaqMatch high = faq(1L, "높음", "답", 0.91);
         FaqMatch edge = faq(2L, "경계", "답", 0.80);
         FaqMatch low = faq(3L, "낮음", "답", 0.79);
-        when(faqMapper.search(vector, 5, false)).thenReturn(List.of(high, edge, low));
+        when(faqMapper.search(vector, 5, true)).thenReturn(List.of(high, edge, low));
 
         List<FaqMatch> found = service.search("연차", 5);
 
         assertThat(found).containsExactly(high, edge);
-        verify(faqMapper).search(vector, 5, false);
+        verify(faqMapper).search(vector, 5, true);
     }
 
     @Test
