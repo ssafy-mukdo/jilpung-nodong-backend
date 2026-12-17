@@ -44,4 +44,65 @@
         )
         ON CONFLICT (request_id) DO NOTHING
     </insert>
+    <select id="summarize" resultType="com.ssafy.jilpungnodong.dto.metrics.MetricsSummaryRow">
+        SELECT COUNT(*) AS total_requests,
+               COUNT(*) FILTER (WHERE status = 'SUCCESS') AS success_requests,
+               COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_requests,
+               COUNT(*) FILTER (WHERE status = 'CANCELLED') AS cancelled_requests,
+               COUNT(*) FILTER (WHERE status = 'RUNNING') AS running_requests,
+               COUNT(*) FILTER (WHERE response_type = 'FAQ') AS faq_responses,
+               COUNT(*) FILTER (WHERE response_type = 'LLM') AS llm_responses,
+               COALESCE(SUM(llm_call_count), 0)::BIGINT AS llm_call_count,
+               SUM(input_tokens)::BIGINT AS input_tokens,
+               SUM(output_tokens)::BIGINT AS output_tokens,
+               SUM(embedding_tokens)::BIGINT AS embedding_tokens,
+               COUNT(*) FILTER (
+                   WHERE status &lt;&gt; 'RUNNING' AND llm_call_count &gt; 0
+                     AND (input_tokens IS NULL OR output_tokens IS NULL)
+               ) AS token_missing_requests,
+               ROUND(AVG(latency_ms) FILTER (WHERE status = 'SUCCESS'))::BIGINT AS average_latency_ms
+        FROM chat_metrics
+        <where>
+            <if test="from != null">
+                AND created_at &gt;= #{from}
+            </if>
+            <if test="to != null">
+                AND created_at &lt; #{to}
+            </if>
+        </where>
+    </select>
+    <select id="findPage" resultType="com.ssafy.jilpungnodong.dto.metrics.ChatMetricsRow">
+        SELECT CAST(request_id AS text) AS request_id,
+               response_type,
+               status,
+               faq_similarity,
+               jev_result,
+               llm_call_count,
+               input_tokens,
+               output_tokens,
+               embedding_tokens,
+               CAST(model_usage AS text) AS model_usage,
+               latency_ms,
+               created_at
+        FROM chat_metrics
+        <where>
+            <if test="from != null">
+                AND created_at &gt;= #{from}
+            </if>
+            <if test="to != null">
+                AND created_at &lt; #{to}
+            </if>
+            <if test="status != null">
+                AND status = #{status}
+            </if>
+            <if test="responseType != null">
+                AND response_type = #{responseType}
+            </if>
+            <if test="cursorCreatedAt != null and cursorRequestId != null">
+                AND (created_at, request_id) &lt; (#{cursorCreatedAt}, CAST(#{cursorRequestId} AS uuid))
+            </if>
+        </where>
+        ORDER BY created_at DESC, request_id DESC
+        LIMIT #{limit}
+    </select>
 </mapper>
