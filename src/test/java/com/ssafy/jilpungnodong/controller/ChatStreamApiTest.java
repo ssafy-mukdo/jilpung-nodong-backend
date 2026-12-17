@@ -1,0 +1,477 @@
+package com.ssafy.jilpungnodong.controller;
+
+import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
+import com.ssafy.jilpungnodong.dto.chat.ChatMessageResponse;
+import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
+import com.ssafy.jilpungnodong.dto.search.SourceItem;
+import com.ssafy.jilpungnodong.entity.MessageRole;
+import com.ssafy.jilpungnodong.entity.Member;
+import com.ssafy.jilpungnodong.exception.BusinessException;
+import com.ssafy.jilpungnodong.exception.ErrorCode;
+import com.ssafy.jilpungnodong.mapper.MemberMapper;
+import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
+import com.ssafy.jilpungnodong.service.ChatMessageService;
+import com.ssafy.jilpungnodong.service.McpChatService;
+import com.ssafy.jilpungnodong.service.SourceCollector;
+import com.ssafy.jilpungnodong.support.SseTestSupport;
+import com.ssafy.jilpungnodong.support.SseTestSupport.SseEvent;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * POST /api/v1/chat-rooms/{roomId}/messages 의 SSE 계약을 확인한다. DB, LLM, MCP 는 호출하지 않는다
+ * (ChatMessageService 와 McpChatService 를 목으로 바꾸고, 모델 응답은 Flux 로 직접 만든다).
+ * 모든 요청이 Accept: text/event-stream 이라, 스트림 전의 오류도 JSON 으로 나오는지를 함께 본다.
+ */
+@SpringBootTest(properties = {
+        "app.chat.stream-idle-timeout=5s",
+        "app.chat.stream-max-duration=30s"
+})
+@AutoConfigureMockMvc
+class ChatStreamApiTest {
+
+    private static final long MEMBER_ID = 7L;
+    private static final long ROOM_ID = 1L;
+    private static final long USER_MESSAGE_ID = 10L;
+    private static final long ASSISTANT_MESSAGE_ID = 11L;
+    private static final String QUESTION = "연차 수당은 어떻게 계산하나요?";
+    private static final String REQUEST_BODY = "{\"content\":\"" + QUESTION + "\"}";
+
+    @Autowired MockMvc mvc;
+    @Autowired JwtTokenProvider jwt;
+    @Autowired ObjectMapper json;
+
+    // 사용자 JWT 를 JWT 체인이 인정하도록 회원이 있는 것처럼 보이게 한다(DB 에 의존하지 않는다).
+    @MockitoBean MemberMapper members;
+    @MockitoBean ChatMessageService chatMessages;
+    @MockitoBean McpChatService mcpChat;
+
+    // ----- 정상 스트림 -----
+
+    @Test
+    @DisplayName("정상 스트림은 meta, delta들, done 순서로 흐르고 답변과 출처를 저장한 뒤 done 을 보낸다")
+    void streamsMetaDeltaAndDone() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.just("연차 수당은 ", "통상임금으로 ", "계산합니다."), rulingItem(), faqItemWithoutOptionalFields());
+        when(chatMessages.createAssistantMessage(eq(MEMBER_ID), eq(ROOM_ID), eq(USER_MESSAGE_ID), anyString(), any()))
+                .thenReturn(assistantMessage());
+
+        String body = streamBody(REQUEST_BODY);
+        List<SseEvent> events = SseTestSupport.parse(body);
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "delta", "delta", "done");
+        assertThat(body).endsWith("\n\n").doesNotContain("\"success\"");
+
+        JsonNode meta = json.readTree(events.get(0).data());
+        assertThat(meta.propertyNames()).containsExactlyInAnyOrder("requestId", "roomId", "userMessageId");
+        assertThat(UUID.fromString(meta.get("requestId").asString())).isNotNull();
+        assertThat(meta.get("roomId").asLong()).isEqualTo(ROOM_ID);
+        assertThat(meta.get("userMessageId").asLong()).isEqualTo(USER_MESSAGE_ID);
+
+        assertThat(deltaTexts(events)).containsExactly("연차 수당은 ", "통상임금으로 ", "계산합니다.");
+
+        JsonNode done = json.readTree(events.get(4).data());
+        assertThat(done.propertyNames()).containsExactlyInAnyOrder("assistantMessageId", "responseType", "sources");
+        assertThat(done.get("assistantMessageId").asLong()).isEqualTo(ASSISTANT_MESSAGE_ID);
+        assertThat(done.get("responseType").asString()).isEqualTo("LLM");
+
+        JsonNode sources = done.get("sources");
+        assertThat(sources.size()).isEqualTo(2);
+        for (JsonNode source : sources) {
+            assertThat(source.propertyNames()).containsExactly("type", "id", "title", "docNo", "answeredAt");
+        }
+        assertThat(json.readTree(sources.get(0).toString())).isEqualTo(json.readTree("""
+                {"type":"RULING","id":3021,"title":"임금 지급 시기","docNo":"근로개선정책과-1234","answeredAt":"2019-05-20"}"""));
+        assertThat(json.readTree(sources.get(1).toString())).isEqualTo(json.readTree("""
+                {"type":"FAQ","id":5,"title":"연차 사용","docNo":null,"answeredAt":null}"""));
+
+        // 저장한 답변은 delta 를 이은 것이고, 저장한 sources 는 done 으로 보낸 것과 같은 형식이다.
+        ArgumentCaptor<JsonNode> savedSources = ArgumentCaptor.forClass(JsonNode.class);
+        verify(chatMessages).createAssistantMessage(
+                eq(MEMBER_ID), eq(ROOM_ID), eq(USER_MESSAGE_ID), eq("연차 수당은 통상임금으로 계산합니다."), savedSources.capture());
+        assertThat(savedSources.getValue().isArray()).isTrue();
+        assertThat(json.readTree(savedSources.getValue().toString())).isEqualTo(sources);
+
+        ArgumentCaptor<CreateChatMessageRequest> saved = ArgumentCaptor.forClass(CreateChatMessageRequest.class);
+        verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), saved.capture());
+        assertThat(saved.getValue().content()).isEqualTo(QUESTION);
+        verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
+    }
+
+    @Test
+    @DisplayName("출처가 없으면 done 의 sources 는 빈 배열이고 같은 빈 배열을 저장한다")
+    void emptySources() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.just("검색된 자료가 없습니다."));
+        when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                .thenReturn(assistantMessage());
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "done");
+        JsonNode sources = json.readTree(events.get(2).data()).get("sources");
+        assertThat(sources.isArray()).isTrue();
+        assertThat(sources.size()).isZero();
+
+        ArgumentCaptor<JsonNode> savedSources = ArgumentCaptor.forClass(JsonNode.class);
+        verify(chatMessages).createAssistantMessage(
+                eq(MEMBER_ID), eq(ROOM_ID), eq(USER_MESSAGE_ID), eq("검색된 자료가 없습니다."), savedSources.capture());
+        assertThat(savedSources.getValue().isArray()).isTrue();
+        assertThat(savedSources.getValue().size()).isZero();
+    }
+
+    @Test
+    @DisplayName("한글, 줄바꿈, 따옴표가 든 조각도 한 줄 JSON 으로 보내고 빈 조각은 보내지 않는다")
+    void deltaTextIsEscapedAndEmptyChunksAreSkipped() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.just("첫 줄\n둘째 줄 \"인용\"", "", "끝"));
+        when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                .thenReturn(assistantMessage());
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "delta", "done");
+        assertThat(deltaTexts(events)).containsExactly("첫 줄\n둘째 줄 \"인용\"", "끝");
+        verify(chatMessages).createAssistantMessage(
+                eq(MEMBER_ID), eq(ROOM_ID), eq(USER_MESSAGE_ID), eq("첫 줄\n둘째 줄 \"인용\"끝"), any());
+    }
+
+    @Test
+    @DisplayName("질문 길이는 2000자까지 받는다")
+    void acceptsContentOfExactlyMaxLength() throws Exception {
+        String content = "가".repeat(2000);
+        when(chatMessages.createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any())).thenReturn(userMessage(content));
+        when(mcpChat.stream(ROOM_ID, MEMBER_ID, content))
+                .thenReturn(new AssistantStream(Flux.just("답"), new SourceCollector()));
+        when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                .thenReturn(assistantMessage());
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody("{\"content\":\"" + content + "\"}"));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "done");
+    }
+
+    // ----- 스트림 전 오류(JSON) -----
+
+    @Test
+    @DisplayName("토큰이 없거나 위조된 토큰이면 401 JSON 이고 아무것도 호출하지 않는다")
+    void unauthorized() throws Exception {
+        for (MockHttpServletRequestBuilder request : List.of(
+                ask(REQUEST_BODY, null),
+                ask(REQUEST_BODY, "Bearer forged.token.value"))) {
+            mvc.perform(request)
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+        }
+        verifyNoInteractions(chatMessages, mcpChat);
+    }
+
+    @Test
+    @DisplayName("타인의 방이면 403 CHAT_ROOM_FORBIDDEN JSON 이고 모델을 호출하지 않는다")
+    void forbiddenRoom() throws Exception {
+        when(chatMessages.createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any()))
+                .thenThrow(new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN));
+
+        expectJsonError(REQUEST_BODY, 403, "CHAT_ROOM_FORBIDDEN");
+
+        verifyNoInteractions(mcpChat);
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("없는 방이면 404 CHAT_ROOM_NOT_FOUND JSON 이고 모델을 호출하지 않는다")
+    void missingRoom() throws Exception {
+        when(chatMessages.createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any()))
+                .thenThrow(new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
+
+        expectJsonError(REQUEST_BODY, 404, "CHAT_ROOM_NOT_FOUND");
+
+        verifyNoInteractions(mcpChat);
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("질문이 null, 공백, 2000자 초과이거나 본문이 없으면 400 JSON 이고 저장도 모델 호출도 하지 않는다")
+    void invalidContent() throws Exception {
+        List<String> bodies = new ArrayList<>(List.of(
+                "{}",
+                "{\"content\":null}",
+                "{\"content\":\"\"}",
+                "{\"content\":\"  \\n\\t\"}",
+                "{\"content\":\"" + "가".repeat(2001) + "\"}",
+                "{"
+        ));
+        for (String body : bodies) {
+            expectJsonError(body, 400, "VALIDATION_ERROR");
+        }
+        mvc.perform(ask("", bearer()))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+
+        verifyNoInteractions(chatMessages, mcpChat);
+    }
+
+    @Test
+    @DisplayName("0 이하의 방 ID 는 400 JSON 이고 저장도 모델 호출도 하지 않는다")
+    void invalidRoomId() throws Exception {
+        for (long roomId : new long[]{0, -1}) {
+            mvc.perform(ask(roomId, REQUEST_BODY, bearer()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+        }
+        verifyNoInteractions(chatMessages, mcpChat);
+    }
+
+    @Test
+    @DisplayName("stream() 이 동기 예외를 던지면 503 으로 바꾸지 않고 500 JSON 이며 질문은 저장된 채로 남는다")
+    void synchronousStreamFailureIsInternalError() throws Exception {
+        stubQuestion();
+        when(mcpChat.stream(ROOM_ID, MEMBER_ID, QUESTION)).thenThrow(new IllegalArgumentException("bad"));
+
+        expectJsonError(REQUEST_BODY, 500, "INTERNAL_ERROR");
+
+        verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any());
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+    }
+
+    // ----- 스트림 중 오류(error 이벤트) -----
+
+    @Test
+    @DisplayName("답변 도중 모델이 실패하면 error AI_UNAVAILABLE 로 끝나고 done 도 저장도 없다")
+    void failureAfterSomeDeltas() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.concat(Flux.just("일부 답변"), Flux.error(new IllegalStateException("llm down"))));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+        assertAiUnavailable(events.get(2));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("delta 없이 바로 모델이 실패하면 meta 다음에 error AI_UNAVAILABLE 이다")
+    void failureBeforeAnyDelta() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.error(new IllegalStateException("mcp connect failed")));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
+        assertAiUnavailable(events.get(1));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("답변이 비어 있으면 저장하지 않고 error AI_UNAVAILABLE 이다")
+    void emptyAnswer() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.empty());
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
+        assertAiUnavailable(events.get(1));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("공백뿐인 답변도 저장하지 않고 error AI_UNAVAILABLE 이다")
+    void blankAnswer() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.just(" ", "\n"));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "delta", "error");
+        assertAiUnavailable(events.get(3));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("답변 저장이 실패하면 done 없이 error INTERNAL_ERROR 로 끝난다")
+    void answerSaveFailure() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.just("답변"));
+        when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                .thenThrow(new IllegalStateException("db down"));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+        JsonNode error = json.readTree(events.get(2).data());
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message");
+        assertThat(error.get("errorCode").asString()).isEqualTo("INTERNAL_ERROR");
+        assertThat(error.get("message").asString()).isEqualTo(ErrorCode.INTERNAL_ERROR.getMessage());
+    }
+
+    /**
+     * 유휴 타임아웃을 실제로 넘겨 보는 케이스만 짧은 값(1s)을 쓴다. 다른 케이스는 느린 CI 에서도 타임아웃에 걸리지 않도록
+     * 바깥 클래스의 5s 를 쓴다. 속성이 다르므로 이 그룹은 스프링 컨텍스트를 따로 띄운다.
+     */
+    @Nested
+    @TestPropertySource(properties = "app.chat.stream-idle-timeout=1s")
+    class IdleTimeout {
+
+        @Test
+        @DisplayName("모델 신호가 유휴 시간을 넘겨 멈추면 error AI_UNAVAILABLE 로 끝나고 부분 답변은 저장하지 않는다")
+        void idleTimeout() throws Exception {
+            stubQuestion();
+            stubAnswer(Flux.concat(Flux.just("일부"), Flux.never()));
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+            assertAiUnavailable(events.get(2));
+            verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+        }
+
+        @Test
+        @DisplayName("첫 신호부터 오지 않아도 유휴 시간이 지나면 meta 다음에 error AI_UNAVAILABLE 이다")
+        void idleTimeoutBeforeFirstSignal() throws Exception {
+            stubQuestion();
+            stubAnswer(Flux.never());
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
+            assertAiUnavailable(events.get(1));
+            verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+        }
+    }
+
+    // ----- 도우미 -----
+
+    private String bearer() {
+        when(members.findById(MEMBER_ID)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
+        return "Bearer " + jwt.issue(MEMBER_ID).accessToken();
+    }
+
+    private MockHttpServletRequestBuilder ask(String body, String authorization) {
+        return ask(ROOM_ID, body, authorization);
+    }
+
+    private MockHttpServletRequestBuilder ask(long roomId, String body, String authorization) {
+        MockHttpServletRequestBuilder builder = post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
+        }
+        return builder;
+    }
+
+    /** 스트림 전 오류는 Accept 가 text/event-stream 이어도 해당 상태 코드의 JSON ErrorResponse 여야 한다. */
+    private void expectJsonError(String body, int status, String errorCode) throws Exception {
+        mvc.perform(ask(body, bearer()))
+                .andExpect(status().is(status))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value(errorCode));
+    }
+
+    /**
+     * 스트림을 끝까지 받아 본문을 돌려준다. 첫 flush 에서 응답이 커밋되므로 ASYNC 디스패치가 보안에 막혀도 상태는 200 으로
+     * 남는다. 그래서 호출하는 쪽이 본문이 정상 이벤트로만 끝나는지(오류 JSON 이 덧붙지 않았는지)를 함께 확인한다.
+     */
+    private String streamBody(String body) throws Exception {
+        MvcResult started = mvc.perform(ask(body, bearer()))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        started.getAsyncResult(10_000);
+
+        MvcResult finished = mvc.perform(asyncDispatch(started))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+                .andReturn();
+        return finished.getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private void stubQuestion() {
+        when(chatMessages.createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any())).thenReturn(userMessage(QUESTION));
+    }
+
+    private void stubAnswer(Flux<String> content, SourceItem... items) {
+        SourceCollector collector = new SourceCollector();
+        collector.addAll(List.of(items));
+        when(mcpChat.stream(ROOM_ID, MEMBER_ID, QUESTION)).thenReturn(new AssistantStream(content, collector));
+    }
+
+    private ChatMessageResponse userMessage(String content) {
+        return new ChatMessageResponse(
+                USER_MESSAGE_ID, ROOM_ID, null, MessageRole.USER, content, json.createArrayNode(), Instant.now());
+    }
+
+    private ChatMessageResponse assistantMessage() {
+        return new ChatMessageResponse(
+                ASSISTANT_MESSAGE_ID, ROOM_ID, USER_MESSAGE_ID, MessageRole.ASSISTANT, "답변",
+                json.createArrayNode(), Instant.now());
+    }
+
+    private SourceItem rulingItem() {
+        return new SourceItem(SourceItem.TYPE_RULING, 3021L, "moel-labor-portal-ruling", "ruling-3021",
+                "임금 지급 시기", "질의", "회시", "근로개선정책과-1234", "2019-05-20", 0.91);
+    }
+
+    private SourceItem faqItemWithoutOptionalFields() {
+        return new SourceItem(SourceItem.TYPE_FAQ, 5L, SourceItem.FAQ_SOURCE_NAME, "faq-5",
+                "연차 사용", "질문", "답변", null, null, 0.85);
+    }
+
+    private List<String> deltaTexts(List<SseEvent> events) {
+        return events.stream()
+                .filter(event -> "delta".equals(event.name()))
+                .map(event -> json.readTree(event.data()).get("text").asString())
+                .toList();
+    }
+
+    private void assertAiUnavailable(SseEvent event) {
+        assertThat(event.name()).isEqualTo("error");
+        JsonNode error = json.readTree(event.data());
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message");
+        assertThat(error.get("errorCode").asString()).isEqualTo("AI_UNAVAILABLE");
+        assertThat(error.get("message").asString()).isEqualTo("답변을 완료하지 못했습니다.");
+    }
+}
