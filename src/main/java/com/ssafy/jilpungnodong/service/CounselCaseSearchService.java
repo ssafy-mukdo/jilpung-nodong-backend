@@ -1,0 +1,41 @@
+package com.ssafy.jilpungnodong.service;
+
+import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.mapper.FaqMapper;
+
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+
+/**
+ * 상담 문답(FAQ) 검색. MCP 도구 search_cases 가 쓴다.
+ *
+ * 판단: active 인 행만 검색한다(activeOnly=true). 비활성 FAQ 는 내용이 공식 출처와 다르거나 제도가 바뀌어 꺼 둔 것이라
+ * 답변 근거로 내세우지 않는다.
+ * 유사도(1 - 코사인 거리)가 search.faq-similarity-threshold 보다 낮은 행은 버린다.
+ */
+@Service
+public class CounselCaseSearchService {
+
+    private final QueryEmbeddingService queryEmbedding;
+    private final FaqMapper faqMapper;
+    private final SearchProperties properties;
+
+    public CounselCaseSearchService(
+            QueryEmbeddingService queryEmbedding,
+            FaqMapper faqMapper,
+            SearchProperties properties
+    ) {
+        this.queryEmbedding = queryEmbedding;
+        this.faqMapper = faqMapper;
+        this.properties = properties;
+    }
+
+    public List<FaqMatch> search(String question, int limit) {
+        float[] embedding = queryEmbedding.embed(question);
+
+        return faqMapper.search(embedding, limit, true).stream()
+                .filter(match -> match.getSimilarity() >= properties.faqSimilarityThreshold())
+                .toList();
+    }
+}

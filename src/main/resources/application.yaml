@@ -17,8 +17,28 @@ spring:
       # 예외: SDK 재시도를 다 쓰고도 429 로 실패한 경우에만, 적재 코드가 한참 쉬었다가 같은 배치를 다시 보낸다
       # (ingest.rate-limit-cooldown, ingest.rate-limit-retries 참고).
       max-retries: 5
+      # 기본값(gpt-5-mini)은 GMS가 404로 거절하므로 GMS가 받아 주는 모델을 지정한다.
+      chat:
+        model: gpt-4.1-mini
       embedding:
         model: text-embedding-3-small
+    mcp:
+      # 도구 서버(/mcp). 같은 프로세스의 채팅이 루프백으로 호출한다. 프로토콜은 명시하지 않으면 SSE 로 떨어진다.
+      server:
+        name: jilpung-tools
+        protocol: STREAMABLE
+      client:
+        # true 면 기동 중(웹 서버 포트가 열리기 전)에 자기 자신에게 접속하려다 앱이 뜨지 못한다. 첫 사용 때 접속한다.
+        initialized: false
+        streamable-http:
+          connections:
+            self:
+              # url 은 접속 주소(origin)만 둔다. 컨텍스트 경로를 url 에 넣으면 mcp-core 가 endpoint 를 합칠 때 떨어져 나간다.
+              url: http://localhost:${server.port:8080}
+              # 컨텍스트 경로를 포함한 전체 경로다. 서버 쪽 /mcp 경로나 컨텍스트 경로를 바꾸면 같이 따라간다.
+              # 내부 토큰은 이 주소로 가는 요청에만 붙는다(McpSelfEndpointMatcher).
+              # server.servlet.context-path 는 끝에 / 없이 적는다(/app). /app/ 로 적으면 경로가 /app//mcp 가 되어 도구 호출이 실패할 수 있다.
+              endpoint: ${server.servlet.context-path:}${spring.ai.mcp.server.streamable-http.mcp-endpoint:/mcp}
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
@@ -33,9 +53,16 @@ jwt:
   cookie-secure: ${COOKIE_SECURE:false}
   allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}
 
+# /mcp 내부 호출용 공유 토큰. 비워 두면 기동 때마다 무작위로 만들어 같은 프로세스의 루프백만 통과한다.
+mcp:
+  internal-token: ${MCP_INTERNAL_TOKEN:}
+
 # CSV 임베딩 적재. 평소에는 꺼 둔다(enabled=false이면 실행 빈 자체가 생성되지 않음).
 # 켤 때는 --ingest.enabled=true --ingest.faq-file=... 처럼 실행 인자로 넘긴다.
 # 적재 중에도 웹 서버가 같이 뜨므로, 이미 떠 있는 서버와 포트가 겹치지 않게 --server.port=0 을 함께 준다.
+# --server.port=0 이면 MCP 클라이언트의 자기 자신 접속 주소(localhost:8080)가 실제 포트와 어긋나므로
+# --spring.ai.mcp.client.enabled=false 도 함께 준다. 이 값이면 MCP 클라이언트 빈과 그 도구를 쓰는 채팅 도우미
+# (mcpChatService)가 함께 만들어지지 않는다(ChatClientConfig 의 ConditionalOnProperty).
 ingest:
   enabled: false
   batch-size: 20
@@ -48,3 +75,8 @@ ingest:
   embedding-dimension: 1536
   # 임시: 질의회시(행정해석) 출처 이름이 확정되기 전까지 쓰는 값
   case-source-name: moel-labor-portal-ruling
+
+# 임시: 검색 유사도 임계값(1 - cosine distance). 실제 질의로 분포를 본 뒤 확정한다.
+search:
+  faq-similarity-threshold: 0.80
+  case-similarity-threshold: 0.60
