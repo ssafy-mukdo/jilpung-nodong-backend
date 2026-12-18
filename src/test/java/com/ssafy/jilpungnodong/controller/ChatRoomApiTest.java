@@ -1,6 +1,8 @@
 package com.ssafy.jilpungnodong.controller;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -8,12 +10,18 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 
+import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
+import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.Member;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
 import com.ssafy.jilpungnodong.service.ChatMessageService;
+import com.ssafy.jilpungnodong.service.McpChatService;
+import com.ssafy.jilpungnodong.service.SourceCollector;
+import com.ssafy.jilpungnodong.support.SseTestSupport;
+import com.ssafy.jilpungnodong.support.SseTestSupport.SseEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,19 +32,27 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import reactor.core.publisher.Flux;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
@@ -56,6 +72,9 @@ class ChatRoomApiTest {
     @Autowired MemberMapper members;
     @Autowired JwtTokenProvider tokenProvider;
     @Autowired ChatMessageService chatMessageService;
+
+    // 실제 모델과 MCP 를 부르지 않도록 답변 스트림은 테스트에서 스텁한다.
+    @MockitoBean McpChatService mcpChat;
 
     private String email;
     private Long memberId;
@@ -271,8 +290,8 @@ class ChatRoomApiTest {
     }
 
     @Test
-    @DisplayName("사용자 질문을 고정 USER 역할로 저장하고 방 갱신 시각을 수정한다")
-    void createsUserMessageAndTouchesRoom() throws Exception {
+    @DisplayName("사용자 질문을 USER 로 저장하고 답변을 스트리밍한 뒤 ASSISTANT 답변과 출처를 저장하고 방 갱신 시각을 수정한다")
+    void createsUserMessageAndStreamsAssistantAnswer() throws Exception {
         long roomId = createRoom(memberId, "질문 방");
         jdbc.update("UPDATE chat_room SET updated_at = TIMESTAMPTZ '2020-01-01 00:00:00+00' WHERE room_id = ?", roomId);
         String content = "  점심 메뉴는?\n매운 음식은 빼줘.  ";
@@ -285,45 +304,83 @@ class ChatRoomApiTest {
                 "replyToMessageId", 999,
                 "sources", "[{}]"
         ));
+        SourceCollector collector = new SourceCollector();
+        collector.addAll(List.of(new SourceItem(SourceItem.TYPE_RULING, 3021L, "moel-labor-portal-ruling",
+                "ruling-3021", "임금 지급 시기", "질의", "회시", "근로개선정책과-1234", "2019-05-20", 0.9)));
+        when(mcpChat.stream(roomId, memberId, content))
+                .thenReturn(new AssistantStream(Flux.just("김치찌개를 ", "추천해요."), collector));
 
-        MvcResult result = mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(request))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.messageId").isNumber())
-                .andExpect(jsonPath("$.data.roomId").value(roomId))
-                .andExpect(jsonPath("$.data.replyToMessageId").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.data.messageRole").value("USER"))
-                .andExpect(jsonPath("$.data.content").value(content))
-                .andExpect(jsonPath("$.data.sources").isArray())
-                .andExpect(jsonPath("$.data.sources.length()").value(0))
-                .andExpect(jsonPath("$.data.createdAt").isNotEmpty())
-                .andReturn();
+        List<SseEvent> events = SseTestSupport.parse(streamBody(roomId, request));
 
-        long messageId = json.readTree(result.getResponse().getContentAsString())
-                .get("data").get("messageId").asLong();
-        assertThat(jdbc.queryForObject("SELECT room_id FROM chat_message WHERE message_id = ?", Long.class, messageId))
-                .isEqualTo(roomId);
-        assertThat(jdbc.queryForObject("SELECT message_role FROM chat_message WHERE message_id = ?", String.class, messageId))
-                .isEqualTo("USER");
-        assertThat(jdbc.queryForObject("SELECT reply_to_message_id FROM chat_message WHERE message_id = ?", Long.class, messageId))
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "delta", "done");
+        long userMessageId = jdbc.queryForObject(
+                "SELECT message_id FROM chat_message WHERE room_id = ? AND message_role = 'USER'", Long.class, roomId);
+        long assistantMessageId = jdbc.queryForObject(
+                "SELECT message_id FROM chat_message WHERE room_id = ? AND message_role = 'ASSISTANT'", Long.class, roomId);
+        JsonNode meta = json.readTree(events.get(0).data());
+        assertThat(meta.get("roomId").asLong()).isEqualTo(roomId);
+        assertThat(meta.get("userMessageId").asLong()).isEqualTo(userMessageId);
+        JsonNode done = json.readTree(events.get(3).data());
+        assertThat(done.get("assistantMessageId").asLong()).isEqualTo(assistantMessageId);
+        assertThat(done.get("responseType").asString()).isEqualTo("LLM");
+
+        // USER 행은 요청 본문 그대로, 고정 역할로 저장되고 요청 본문의 id, 역할 필드는 무시된다.
+        assertThat(jdbc.queryForObject("SELECT reply_to_message_id FROM chat_message WHERE message_id = ?", Long.class, userMessageId))
                 .isNull();
-        assertThat(jdbc.queryForObject("SELECT content FROM chat_message WHERE message_id = ?", String.class, messageId))
+        assertThat(jdbc.queryForObject("SELECT content FROM chat_message WHERE message_id = ?", String.class, userMessageId))
                 .isEqualTo(content);
-        assertThat(jdbc.queryForObject("SELECT sources::text FROM chat_message WHERE message_id = ?", String.class, messageId))
+        assertThat(jdbc.queryForObject("SELECT sources::text FROM chat_message WHERE message_id = ?", String.class, userMessageId))
                 .isEqualTo("[]");
+
+        // ASSISTANT 행은 USER 질문에 연결되고, delta 를 이은 답변과 done 으로 보낸 것과 같은 다섯 필드 출처를 가진다.
+        assertThat(jdbc.queryForObject("SELECT reply_to_message_id FROM chat_message WHERE message_id = ?", Long.class, assistantMessageId))
+                .isEqualTo(userMessageId);
+        assertThat(jdbc.queryForObject("SELECT content FROM chat_message WHERE message_id = ?", String.class, assistantMessageId))
+                .isEqualTo("김치찌개를 추천해요.");
+        JsonNode storedSources = json.readTree(jdbc.queryForObject(
+                "SELECT sources::text FROM chat_message WHERE message_id = ?", String.class, assistantMessageId));
+        assertThat(storedSources).isEqualTo(json.readTree("""
+                [{"type":"RULING","id":3021,"title":"임금 지급 시기","docNo":"근로개선정책과-1234","answeredAt":"2019-05-20"}]"""));
+        assertThat(done.get("sources")).isEqualTo(storedSources);
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, roomId))
+                .isEqualTo(2L);
         assertThat(jdbc.queryForObject("SELECT updated_at FROM chat_room WHERE room_id = ?", java.time.OffsetDateTime.class, roomId))
                 .isAfter(java.time.OffsetDateTime.parse("2020-01-01T00:00:00Z"));
     }
 
     @Test
-    @DisplayName("null·빈 질문은 저장하지 않는다")
+    @DisplayName("답변 스트림이 실패해도 질문(USER 행)은 남기고 ASSISTANT 행은 만들지 않는다")
+    void keepsUserMessageWhenAnswerStreamFails() throws Exception {
+        long roomId = createRoom(memberId, "스트림 실패 방");
+        when(mcpChat.stream(anyLong(), anyLong(), anyString()))
+                .thenReturn(new AssistantStream(
+                        Flux.concat(Flux.just("일부 답변"), Flux.error(new IllegalStateException("llm down"))),
+                        new SourceCollector()));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(roomId, "{\"content\":\"질문\"}"));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+        JsonNode error = json.readTree(events.get(2).data());
+        assertThat(error.get("errorCode").asString()).isEqualTo("AI_UNAVAILABLE");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_message WHERE room_id = ? AND message_role = 'USER' AND content = '질문'",
+                Long.class, roomId)).isEqualTo(1L);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_message WHERE room_id = ? AND message_role = 'ASSISTANT'", Long.class, roomId))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("null, 빈 질문과 2000자를 넘는 질문은 저장하지 않는다")
     void rejectsNullOrBlankUserMessage() throws Exception {
         long roomId = createRoom(memberId, "질문 검증 방");
-        for (String request : new String[]{"{}", "{\"content\":null}", "{\"content\":\"  \\n\\t\"}"}) {
+        for (String request : new String[]{
+                "{}", "{\"content\":null}", "{\"content\":\"  \\n\\t\"}",
+                "{\"content\":\"" + "가".repeat(2001) + "\"}"}) {
             mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
                             .header("Authorization", "Bearer " + accessToken)
+                            .accept(MediaType.TEXT_EVENT_STREAM)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(request))
                     .andExpect(status().isBadRequest())
@@ -331,6 +388,7 @@ class ChatRoomApiTest {
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, roomId))
                 .isZero();
+        verifyNoInteractions(mcpChat);
     }
 
     @Test
@@ -342,6 +400,7 @@ class ChatRoomApiTest {
         for (long roomId : new long[]{foreignRoomId, Long.MAX_VALUE}) {
             mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
                             .header("Authorization", "Bearer " + accessToken)
+                            .accept(MediaType.TEXT_EVENT_STREAM)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(request))
                     .andExpect(status().is(roomId == foreignRoomId ? 403 : 404))
@@ -350,6 +409,7 @@ class ChatRoomApiTest {
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, foreignRoomId))
                 .isZero();
+        verifyNoInteractions(mcpChat);
     }
 
     @Test
@@ -357,6 +417,7 @@ class ChatRoomApiTest {
     void messageCreateRequiresAuthentication() throws Exception {
         long roomId = createRoom(memberId, "인증 질문 방");
         mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .accept(MediaType.TEXT_EVENT_STREAM)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"질문\"}"))
                 .andExpect(status().isUnauthorized())
@@ -371,6 +432,7 @@ class ChatRoomApiTest {
         for (long roomId : new long[]{0, -1}) {
             mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
                             .header("Authorization", "Bearer " + accessToken)
+                            .accept(MediaType.TEXT_EVENT_STREAM)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"content\":\"질문\"}"))
                     .andExpect(status().isBadRequest())
@@ -388,6 +450,7 @@ class ChatRoomApiTest {
 
         mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
                         .header("Authorization", "Bearer " + accessToken)
+                        .accept(MediaType.TEXT_EVENT_STREAM)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(java.util.Map.of(
                                 "content", "invalid" + Character.toString(0) + "content"))))
@@ -398,6 +461,7 @@ class ChatRoomApiTest {
                 .isEqualTo(before);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message WHERE room_id = ?", Long.class, roomId))
                 .isZero();
+        verifyNoInteractions(mcpChat);
     }
 
     @Test
@@ -763,6 +827,24 @@ class ChatRoomApiTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
         }
+    }
+
+    /** SSE 응답을 끝까지 받아 본문을 돌려준다. 스트림이 끝나야 답변 저장도 끝나므로 DB 확인은 이 호출 뒤에 한다. */
+    private String streamBody(long roomId, String body) throws Exception {
+        MvcResult started = mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", roomId)
+                        .header("Authorization", "Bearer " + accessToken)
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        started.getAsyncResult(10_000);
+        return mvc.perform(asyncDispatch(started))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
     }
 
     private Long createForeignMember() {
