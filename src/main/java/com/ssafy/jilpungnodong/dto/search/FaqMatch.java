@@ -24,6 +24,8 @@ public class FaqMatch {
 
     private String answer;
 
+    private String sourceUrl;
+
     private boolean active;
 
     private double similarity;
