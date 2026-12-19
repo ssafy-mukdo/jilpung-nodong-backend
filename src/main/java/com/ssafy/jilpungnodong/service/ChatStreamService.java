@@ -8,6 +8,10 @@ import com.ssafy.jilpungnodong.dto.chat.ChatStreamDone;
 import com.ssafy.jilpungnodong.dto.chat.ChatStreamError;
 import com.ssafy.jilpungnodong.dto.chat.ChatStreamMeta;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
+import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
+import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
+import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
 
@@ -46,6 +50,9 @@ public class ChatStreamService {
 
     private final ChatMessageService chatMessageService;
     private final ObjectProvider<McpChatService> mcpChatServiceProvider;
+    private final FaqService faqService;
+    private final FaqAnswerDecisionService faqAnswerDecisionService;
+    private final AnswerMode answerMode;
     private final ObjectMapper objectMapper;
     private final Duration idleTimeout;
     private final Duration maxDuration;
@@ -57,39 +64,66 @@ public class ChatStreamService {
     public ChatStreamService(
             ChatMessageService chatMessageService,
             ObjectProvider<McpChatService> mcpChatServiceProvider,
+            FaqService faqService,
+            FaqAnswerDecisionService faqAnswerDecisionService,
             ObjectMapper objectMapper,
+            @Value("${app.chat.answer-mode:baseline}") AnswerMode answerMode,
             @Value("${app.chat.stream-idle-timeout:60s}") Duration idleTimeout,
             @Value("${app.chat.stream-max-duration:10m}") Duration maxDuration
     ) {
         this.chatMessageService = chatMessageService;
         this.mcpChatServiceProvider = mcpChatServiceProvider;
+        this.faqService = faqService;
+        this.faqAnswerDecisionService = faqAnswerDecisionService;
+        this.answerMode = answerMode;
         this.objectMapper = objectMapper;
         this.idleTimeout = idleTimeout;
         this.maxDuration = maxDuration;
     }
 
-    /**
-     * 질문을 저장하고 답변 스트림을 연다. 스트림이 시작되기 전의 오류는 예외로 던져 JSON 오류 응답이 된다.
-     * 입력 검증, AI 사용 가능 여부 확인, 질문 저장 순서이므로 검증에 실패하거나 AI 를 쓸 수 없으면 질문을 저장하지 않는다.
-     * stream() 이 던지는 예외는 감싸지 않는다(질문은 이미 저장된 뒤이다).
-     */
     public SseEmitter open(Long memberId, long roomId, CreateChatMessageRequest request) {
         validate(roomId, request);
         chatMessageService.validateRoomAccess(memberId, roomId);
 
-        McpChatService mcpChatService = mcpChatServiceProvider.getIfAvailable();
-        if (mcpChatService == null) {
+        FaqMatch faq = answerMode == AnswerMode.OPTIMIZED ? findAcceptedFaq(request.content()) : null;
+        McpChatService mcpChatService = faq == null ? mcpChatServiceProvider.getIfAvailable() : null;
+        if (faq == null && mcpChatService == null) {
             throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
         }
 
         ChatMessageResponse question = chatMessageService.createUserMessage(memberId, roomId, request);
-        AssistantStream assistant = mcpChatService.stream(roomId, memberId, request.content());
+        AssistantStream assistant = faq == null
+                ? mcpChatService.stream(roomId, memberId, request.content()) : faqStream(faq);
+        String responseType = faq == null ? RESPONSE_TYPE_LLM : SourceItem.TYPE_FAQ;
 
         SseEmitter emitter = new SseEmitter(maxDuration.toMillis());
         ChatStreamMeta meta = new ChatStreamMeta(UUID.randomUUID().toString(), roomId, question.messageId());
-        StreamSession session = new StreamSession(emitter, assistant.sources(), memberId, roomId, question.messageId());
+        StreamSession session = new StreamSession(
+                emitter, assistant.sources(), memberId, roomId, question.messageId(), responseType);
         session.start(assistant.content(), meta);
         return emitter;
+    }
+
+    private FaqMatch findAcceptedFaq(String question) {
+        try {
+            FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, faqService.search(question), null);
+            return decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
+        } catch (RuntimeException exception) {
+            log.warn("FAQ routing failed. Trying LLM path. errorType={}", exception.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private AssistantStream faqStream(FaqMatch faq) {
+        SourceCollector sources = new SourceCollector();
+        sources.addAll(List.of(new SourceItem(
+                SourceItem.TYPE_FAQ, faq.getFaqId(), SourceItem.FAQ_SOURCE_NAME, faq.getSourceKey(),
+                faq.getTitle(), faq.getQuestion(), faq.getAnswer(), null, null, faq.getSimilarity())));
+        return new AssistantStream(Flux.just(faq.getAnswer()), sources);
+    }
+
+    enum AnswerMode {
+        BASELINE, OPTIMIZED
     }
 
     private void validate(long roomId, CreateChatMessageRequest request) {
@@ -120,15 +154,20 @@ public class ChatStreamService {
         private final Long memberId;
         private final long roomId;
         private final long userMessageId;
+        private final String responseType;
         private final AtomicReference<State> state = new AtomicReference<>(State.STREAMING);
         private final StringBuilder answer = new StringBuilder();
 
-        StreamSession(SseEmitter emitter, SourceCollector sources, Long memberId, long roomId, long userMessageId) {
+        StreamSession(
+                SseEmitter emitter, SourceCollector sources, Long memberId,
+                long roomId, long userMessageId, String responseType
+        ) {
             this.emitter = emitter;
             this.sources = sources;
             this.memberId = memberId;
             this.roomId = roomId;
             this.userMessageId = userMessageId;
+            this.responseType = responseType;
         }
 
         /**
@@ -196,7 +235,7 @@ public class ChatStreamService {
                 JsonNode sourcesJson = objectMapper.valueToTree(items);
                 ChatMessageResponse saved = chatMessageService.createAssistantMessage(
                         memberId, roomId, userMessageId, text, sourcesJson);
-                done = new ChatStreamDone(saved.messageId(), RESPONSE_TYPE_LLM, items);
+                done = new ChatStreamDone(saved.messageId(), responseType, items);
             } catch (RuntimeException exception) {
                 // 스트리밍 중 방이 삭제된 경우처럼 예상 가능한 업무 오류는 스택트레이스 없이 남긴다.
                 // 이벤트의 errorCode 는 둘 다 INTERNAL_ERROR 이다(스트림 중 그 밖의 실패는 INTERNAL_ERROR 로 정한 명세).

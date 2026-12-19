@@ -1,5 +1,10 @@
 package com.ssafy.jilpungnodong.controller;
 
+import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
+import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
+import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.service.FaqAnswerDecisionService;
+import com.ssafy.jilpungnodong.service.FaqService;
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 import com.ssafy.jilpungnodong.dto.chat.ChatMessageResponse;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
@@ -25,6 +30,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -82,6 +89,8 @@ class ChatStreamApiTest {
     @MockitoBean MemberMapper members;
     @MockitoBean ChatMessageService chatMessages;
     @MockitoBean McpChatService mcpChat;
+    @MockitoBean FaqService faqSearch;
+    @MockitoBean FaqAnswerDecisionService faqDecision;
 
     // ----- 정상 스트림 -----
 
@@ -133,6 +142,7 @@ class ChatStreamApiTest {
         verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), saved.capture());
         assertThat(saved.getValue().content()).isEqualTo(QUESTION);
         verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
+        verifyNoInteractions(faqSearch, faqDecision);
     }
 
     @Test
@@ -386,6 +396,57 @@ class ChatStreamApiTest {
     private String bearer() {
         when(members.findById(MEMBER_ID)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
         return "Bearer " + jwt.issue(MEMBER_ID).accessToken();
+    }
+
+    @Nested
+    @TestPropertySource(properties = "app.chat.answer-mode=optimized")
+    class Optimized {
+
+        @Test
+        void acceptedFaqUsesSharedStreamAndSavesSources() throws Exception {
+            FaqMatch faq = org.mockito.Mockito.mock(FaqMatch.class);
+            when(faq.getFaqId()).thenReturn(5L);
+            when(faq.getTitle()).thenReturn("연차 사용");
+            when(faq.getAnswer()).thenReturn("FAQ 답변");
+            when(faqSearch.search(QUESTION)).thenReturn(List.of(faq));
+            when(faqDecision.evaluate(QUESTION, List.of(faq), null))
+                    .thenReturn(new FaqAnswerDecision(FaqAnswerDecisionStatus.ACCEPTED, faq, null, null, 0, null));
+            stubQuestion();
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "done");
+            assertThat(deltaTexts(events)).containsExactly("FAQ 답변");
+            JsonNode done = json.readTree(events.get(2).data());
+            assertThat(done.get("responseType").asString()).isEqualTo("FAQ");
+            ArgumentCaptor<JsonNode> saved = ArgumentCaptor.forClass(JsonNode.class);
+            verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any());
+            verify(chatMessages).createAssistantMessage(
+                    eq(MEMBER_ID), eq(ROOM_ID), eq(USER_MESSAGE_ID), eq("FAQ 답변"), saved.capture());
+            assertThat(json.readTree(saved.getValue().toString())).isEqualTo(done.get("sources"));
+            assertThat(done.get("sources").get(0)).isEqualTo(json.readTree("""
+                    {"type":"FAQ","id":5,"title":"연차 사용","docNo":null,"answeredAt":null}"""));
+            verifyNoInteractions(mcpChat);
+        }
+
+        @ParameterizedTest
+        @EnumSource(
+                value = FaqAnswerDecisionStatus.class, names = {"REJECTED", "UNDETERMINED"})
+        void unacceptedFaqFallsBackWithOriginalQuestion(FaqAnswerDecisionStatus status) throws Exception {
+            when(faqDecision.evaluate(QUESTION, List.of(), null))
+                    .thenReturn(new FaqAnswerDecision(status, null, null, null, 0, null));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "done");
+            assertThat(json.readTree(events.get(2).data()).get("responseType").asString()).isEqualTo("LLM");
+            verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
+            verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any());
+        }
     }
 
     private MockHttpServletRequestBuilder ask(String body, String authorization) {
