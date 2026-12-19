@@ -51,6 +51,31 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_chat_message_reply
 CREATE INDEX IF NOT EXISTS idx_chat_message_room_created
     ON chat_message (room_id, created_at, message_id);
 
+-- 채팅 요청 한 건당 한 행. 요청을 접수하면 RUNNING 으로 넣고, 스트림이 끝나면 결과로 갱신한다.
+-- 질문 메시지가 지워져도 지표는 남도록 user_message_id 는 SET NULL 이다.
+-- response_type 은 모델을 한 번도 부르지 않은 채 끝난 요청이면 NULL 이다.
+-- 토큰 수는 모든 모델 호출이 사용량을 보고했을 때만 합계가 들어가고, 아니면 NULL 이다(0 으로 채우지 않는다).
+-- model_usage 는 {"calls": [{"model": ..., "inputTokens": ..., "outputTokens": ...}]} 모양이다.
+CREATE TABLE IF NOT EXISTS chat_metrics (
+    request_id UUID PRIMARY KEY,
+    user_message_id BIGINT REFERENCES chat_message(message_id) ON DELETE SET NULL,
+    response_type VARCHAR(16) CHECK (response_type IN ('FAQ', 'LLM')),
+    faq_similarity DOUBLE PRECISION,
+    jev_result VARCHAR(16),
+    llm_call_count INTEGER NOT NULL DEFAULT 0 CHECK (llm_call_count >= 0),
+    input_tokens BIGINT,
+    output_tokens BIGINT,
+    embedding_tokens BIGINT,
+    jev_metrics JSONB,
+    model_usage JSONB,
+    latency_ms BIGINT,
+    status VARCHAR(16) NOT NULL CHECK (status IN ('RUNNING', 'SUCCESS', 'FAILED', 'CANCELLED')),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_metrics_created
+    ON chat_metrics (created_at DESC, request_id DESC);
+
 
 
 -- ===== 임베딩(벡터) 검색 =====

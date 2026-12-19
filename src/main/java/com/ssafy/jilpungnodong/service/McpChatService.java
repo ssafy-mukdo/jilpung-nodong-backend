@@ -31,8 +31,8 @@ public class McpChatService {
     }
 
     /**
-     * 질문에 답한다. 답변은 content 로 흘러나오고, 도구가 찾은 출처는 sources 에 쌓인다.
-     * 출처 수집기는 이 호출 전용이라 다른 질문과 섞이지 않는다.
+     * 질문에 답한다. 답변은 content 로 흘러나오고, 도구가 찾은 출처는 sources 에, 모델 호출별 사용량은 usage 에 쌓인다.
+     * 출처 수집기와 사용량 기록은 이 호출 전용이라 다른 질문과 섞이지 않는다.
      *
      * 인자 검사는 호출 즉시 던진다(IllegalArgumentException). 도구 목록은 구독할 때 읽는다. MCP 클라이언트가 첫 사용 때
      * 자기 자신에 접속하므로, 접속 실패는 이 메서드가 아니라 content 의 오류 신호로 도착한다. 구독 한 번에 질문 하나를
@@ -47,6 +47,7 @@ public class McpChatService {
         }
 
         SourceCollector collector = new SourceCollector();
+        LlmUsageLedger ledger = new LlmUsageLedger();
         Flux<String> content = Flux.defer(() -> {
             ToolCallback[] tools = Arrays.stream(mcpTools.getToolCallbacks())
                     .map(callback -> (ToolCallback) new CollectingToolCallback(callback, collector))
@@ -55,10 +56,11 @@ public class McpChatService {
                     .user(question)
                     .tools((Object[]) tools)
                     .toolContext(Map.of("roomId", roomId, "memberId", memberId))
+                    .advisors(new LlmUsageAdvisor(ledger))
                     .stream()
                     .content();
         });
 
-        return new AssistantStream(content, collector);
+        return new AssistantStream(content, collector, ledger);
     }
 }
