@@ -75,6 +75,7 @@ public class ChatStreamService {
      */
     public SseEmitter open(Long memberId, long roomId, CreateChatMessageRequest request) {
         validate(roomId, request);
+        chatMessageService.validateRoomAccess(memberId, roomId);
 
         McpChatService mcpChatService = mcpChatServiceProvider.getIfAvailable();
         if (mcpChatService == null) {

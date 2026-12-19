@@ -1,6 +1,8 @@
 package com.ssafy.jilpungnodong.controller;
 
 import com.ssafy.jilpungnodong.entity.Member;
+import com.ssafy.jilpungnodong.exception.BusinessException;
+import com.ssafy.jilpungnodong.exception.ErrorCode;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
 import com.ssafy.jilpungnodong.service.ChatMessageService;
@@ -8,6 +10,8 @@ import com.ssafy.jilpungnodong.service.McpChatService;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -17,7 +21,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -55,7 +62,27 @@ class ChatStreamUnavailableApiTest {
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.errorCode").value("AI_UNAVAILABLE"));
 
-        verifyNoInteractions(chatMessages);
+        verify(chatMessages).validateRoomAccess(7L, 1L);
+        verifyNoMoreInteractions(chatMessages);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ErrorCode.class, names = {"CHAT_ROOM_FORBIDDEN", "CHAT_ROOM_NOT_FOUND"})
+    void checksRoomAccessEvenWhenMcpIsUnavailable(ErrorCode error) throws Exception {
+        when(members.findById(7L)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
+        doThrow(new BusinessException(error)).when(chatMessages).validateRoomAccess(7L, 1L);
+
+        mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", 1L)
+                        .header("Authorization", "Bearer " + jwt.issue(7L).accessToken())
+                        .accept(MediaType.TEXT_EVENT_STREAM)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"질문\"}"))
+                .andExpect(status().is(error == ErrorCode.CHAT_ROOM_FORBIDDEN ? 403 : 404))
+                .andExpect(jsonPath("$.errorCode").value(error.name()));
+
+        verify(chatMessages).validateRoomAccess(7L, 1L);
+        verifyNoMoreInteractions(chatMessages);
     }
 
     @Test
