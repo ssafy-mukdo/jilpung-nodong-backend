@@ -1,6 +1,6 @@
 -- 채팅 요청별 지표 테이블 chat_metrics 를 만든다.
 -- schema.sql은 CREATE TABLE IF NOT EXISTS라 이미 만든 DB에는 반영되지 않으므로 이 파일을 한 번 실행한다.
--- 번호 003 은 다른 변경(닉네임)이 쓰므로 비워 둔다. 다시 실행해도 안전하다.
+-- 003(닉네임 열 추가) 다음 번호다. 다시 실행해도 안전하다.
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS chat_metrics (
