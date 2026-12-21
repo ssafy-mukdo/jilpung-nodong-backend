@@ -1,7 +1,9 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.mapper.FaqMapper;
+import com.ssafy.jilpungnodong.support.EmbeddingFixtures;
 
 import java.util.List;
 
@@ -30,24 +32,35 @@ class FaqServiceTest {
         when(candidate.getSourceKey()).thenReturn("C-1");
         when(candidate.getSourceUrl()).thenReturn("https://example.com/faq");
         when(belowThreshold.getSimilarity()).thenReturn(0.59);
-        when(embeddingModel.embed("질문")).thenReturn(vector);
+        when(embeddingModel.embedForResponse(List.of("질문"))).thenReturn(EmbeddingFixtures.response(vector, 7));
         when(mapper.search(vector, 3, true)).thenReturn(List.of(candidate, belowThreshold));
 
-        List<FaqMatch> matches = service.search(" 질문 ");
+        FaqSearchResult result = service.search(" 질문 ");
 
-        assertThat(matches).containsExactly(candidate);
-        assertThat(matches.getFirst().getSourceKey()).isEqualTo("C-1");
-        assertThat(matches.getFirst().getSourceUrl()).isEqualTo("https://example.com/faq");
+        assertThat(result.matches()).containsExactly(candidate);
+        assertThat(result.matches().getFirst().getSourceKey()).isEqualTo("C-1");
+        assertThat(result.matches().getFirst().getSourceUrl()).isEqualTo("https://example.com/faq");
+        assertThat(result.embeddingTokens()).isEqualTo(7L);
+    }
+
+    @Test
+    void leavesEmbeddingTokensNullWhenUsageIsNotReported() {
+        float[] vector = new float[1536];
+        vector[0] = 1;
+        when(embeddingModel.embedForResponse(List.of("질문"))).thenReturn(EmbeddingFixtures.response(vector, null));
+        when(mapper.search(vector, 3, true)).thenReturn(List.of());
+
+        assertThat(service.search("질문").embeddingTokens()).isNull();
     }
 
     @Test
     void returnsEmptyListWhenNoCandidatesExist() {
         float[] vector = new float[1536];
         vector[0] = 1;
-        when(embeddingModel.embed("질문")).thenReturn(vector);
+        when(embeddingModel.embedForResponse(List.of("질문"))).thenReturn(EmbeddingFixtures.response(vector, 7));
         when(mapper.search(vector, 3, true)).thenReturn(List.of());
 
-        assertThat(service.search("질문")).isEmpty();
+        assertThat(service.search("질문").matches()).isEmpty();
     }
 
     @Test
@@ -58,7 +71,8 @@ class FaqServiceTest {
 
     @Test
     void rejectsWrongEmbeddingDimensionBeforeQueryingDatabase() {
-        when(embeddingModel.embed("질문")).thenReturn(new float[2]);
+        when(embeddingModel.embedForResponse(List.of("질문")))
+                .thenReturn(EmbeddingFixtures.response(new float[2], 7));
 
         assertThatThrownBy(() -> service.search("질문")).isInstanceOf(IllegalStateException.class);
         verifyNoInteractions(mapper);
@@ -67,7 +81,7 @@ class FaqServiceTest {
     @Test
     void propagatesEmbeddingFailureInsteadOfReturningNoCandidates() {
         RuntimeException failure = new IllegalStateException("임베딩 호출 실패");
-        when(embeddingModel.embed("질문")).thenThrow(failure);
+        when(embeddingModel.embedForResponse(List.of("질문"))).thenThrow(failure);
 
         assertThatThrownBy(() -> service.search("질문")).isSameAs(failure);
         verifyNoInteractions(mapper);

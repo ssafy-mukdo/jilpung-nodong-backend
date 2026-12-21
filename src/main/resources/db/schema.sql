@@ -56,6 +56,11 @@ CREATE INDEX IF NOT EXISTS idx_chat_message_room_created
 -- response_type 은 모델을 한 번도 부르지 않은 채 끝난 요청이면 NULL 이다.
 -- 토큰 수는 모든 모델 호출이 사용량을 보고했을 때만 합계가 들어가고, 아니면 NULL 이다(0 으로 채우지 않는다).
 -- model_usage 는 {"calls": [{"model": ..., "inputTokens": ..., "outputTokens": ...}]} 모양이다.
+-- faq_similarity, jev_result, embedding_tokens, jev_metrics 는 optimized 모드에서 FAQ 판정을 거친 요청만 채운다.
+-- faq_similarity 는 판정 점수(채택된 후보의 점수, 없으면 점수를 받은 후보 중 최고 점수), jev_result 는 판정 결과,
+-- embedding_tokens 는 FAQ 후보 검색의 임베딩 토큰이다. 요청이 실패하거나 취소돼도 그때까지 알게 된 값은 남는다.
+-- jev_metrics 는 {"calls": 판정 호출 수, "totalTokens": 판정 토큰 합} 모양이다.
+-- 호출 하나라도 사용량이 없으면 totalTokens 는 null 이다.
 CREATE TABLE IF NOT EXISTS chat_metrics (
     request_id UUID PRIMARY KEY,
     user_message_id BIGINT REFERENCES chat_message(message_id) ON DELETE SET NULL,

@@ -39,17 +39,20 @@ public class FaqAnswerDecisionService {
             throw new IllegalArgumentException("판정할 질문이 비어 있습니다.");
         }
         if (candidates.isEmpty()) {
-            return new FaqAnswerDecision(FaqAnswerDecisionStatus.REJECTED, null, null, null, 0, null);
+            return new FaqAnswerDecision(FaqAnswerDecisionStatus.REJECTED, null, null, null, 0, null, null, 0);
         }
 
         long startedAt = System.nanoTime();
         Long totalTokens = 0L;
+        Double bestScore = null;
+        int calls = 0;
         FaqAnswerDecisionStatus status = FaqAnswerDecisionStatus.REJECTED;
 
         for (FaqMatch candidate : candidates) {
+            calls++;
             Optional<FaqAnswerScores> response = client.score(question, candidate, conversationContext);
             if (response.isEmpty()) {
-                return result(FaqAnswerDecisionStatus.UNDETERMINED, null, null, startedAt, null);
+                return result(FaqAnswerDecisionStatus.UNDETERMINED, null, null, startedAt, null, bestScore, calls);
             }
 
             FaqAnswerScores scores = response.get();
@@ -57,15 +60,17 @@ public class FaqAnswerDecisionService {
             totalTokens = totalTokens != null && candidateTokens != null ? totalTokens + candidateTokens : null;
 
             double lowestScore = Math.min(scores.sameTarget(), scores.requiredInformation());
+            bestScore = bestScore == null ? lowestScore : Math.max(bestScore, lowestScore);
             if (lowestScore >= acceptanceThreshold) {
-                return result(FaqAnswerDecisionStatus.ACCEPTED, candidate, scores, startedAt, totalTokens);
+                return result(
+                        FaqAnswerDecisionStatus.ACCEPTED, candidate, scores, startedAt, totalTokens, bestScore, calls);
             }
             if (lowestScore > rejectionThreshold) {
                 status = FaqAnswerDecisionStatus.UNDETERMINED;
             }
         }
 
-        return result(status, null, null, startedAt, totalTokens);
+        return result(status, null, null, startedAt, totalTokens, bestScore, calls);
     }
 
     private FaqAnswerDecision result(
@@ -73,9 +78,12 @@ public class FaqAnswerDecisionService {
             FaqMatch faq,
             FaqAnswerScores selectedScores,
             long startedAt,
-            Long totalTokens
+            Long totalTokens,
+            Double score,
+            int calls
     ) {
         long latencyMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
-        return new FaqAnswerDecision(status, faq, selectedScores, client.model(), latencyMillis, totalTokens);
+        return new FaqAnswerDecision(
+                status, faq, selectedScores, client.model(), latencyMillis, totalTokens, score, calls);
     }
 }

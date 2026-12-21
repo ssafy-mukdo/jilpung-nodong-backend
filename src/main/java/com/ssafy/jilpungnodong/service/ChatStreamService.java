@@ -10,9 +10,12 @@ import com.ssafy.jilpungnodong.dto.chat.ChatStreamMeta;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
+import com.ssafy.jilpungnodong.dto.faq.FaqRoutingMetrics;
 import com.ssafy.jilpungnodong.dto.metrics.ChatMetricsResult;
+import com.ssafy.jilpungnodong.dto.metrics.JevMetrics;
 import com.ssafy.jilpungnodong.dto.metrics.LlmUsageSummary;
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
@@ -111,7 +114,8 @@ public class ChatStreamService {
         validate(roomId, request);
         chatMessageService.validateRoomAccess(memberId, roomId);
 
-        FaqMatch faq = answerMode == AnswerMode.OPTIMIZED ? findAcceptedFaq(request.content()) : null;
+        FaqRouting routing = answerMode == AnswerMode.OPTIMIZED ? route(request.content()) : null;
+        FaqMatch faq = routing != null ? routing.faq() : null;
         McpChatService mcpChatService = faq == null ? mcpChatServiceProvider.getIfAvailable() : null;
         if (faq == null && mcpChatService == null) {
             throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
@@ -120,7 +124,8 @@ public class ChatStreamService {
         ChatMessageResponse question = chatMessageService.createUserMessage(memberId, roomId, request);
         UUID requestId = UUID.randomUUID();
         MetricsRecorder metrics = new MetricsRecorder(
-                requestId, question.messageId(), startedNanos, acceptedAt, faq != null);
+                requestId, question.messageId(), startedNanos, acceptedAt, faq != null,
+                routing != null ? routing.metrics() : null);
         chatMetricsService.start(requestId, question.messageId(), acceptedAt);
 
         AssistantStream assistant = null;
@@ -148,13 +153,21 @@ public class ChatStreamService {
         }
     }
 
-    private FaqMatch findAcceptedFaq(String question) {
+    /**
+     * FAQ 후보를 찾아 판정한다. 채택된 FAQ 가 없거나 중간에 실패하면 faq 는 null 이다. 실패해도 그때까지 알게 된 임베딩
+     * 토큰은 지표용으로 남긴다.
+     */
+    private FaqRouting route(String question) {
+        FaqRoutingMetrics searched = null;
         try {
-            FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, faqService.search(question), null);
-            return decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
+            FaqSearchResult search = faqService.search(question);
+            searched = FaqRoutingMetrics.searchOnly(search.embeddingTokens());
+            FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, search.matches(), null);
+            FaqMatch accepted = decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
+            return new FaqRouting(accepted, FaqRoutingMetrics.of(search.embeddingTokens(), decision));
         } catch (RuntimeException exception) {
             log.warn("FAQ routing failed. Trying LLM path. errorType={}", exception.getClass().getSimpleName());
-            return null;
+            return new FaqRouting(null, searched);
         }
     }
 
@@ -168,6 +181,9 @@ public class ChatStreamService {
 
     enum AnswerMode {
         BASELINE, OPTIMIZED
+    }
+
+    private record FaqRouting(FaqMatch faq, FaqRoutingMetrics metrics) {
     }
 
     private void validate(long roomId, CreateChatMessageRequest request) {
@@ -187,6 +203,8 @@ public class ChatStreamService {
     /**
      * 요청 하나의 지표를 끝난 결과로 남긴다. 어느 경로로 불려도 요청당 한 번만 기록하고(두 번째부터는 무시), 기록 중의 어떤
      * 실패도 밖으로 던지지 않는다. FAQ 답변으로 응답한 요청은 응답 종류를 FAQ 로 남긴다.
+     * optimized 모드의 요청은 FAQ 후보 검색과 판정에서 알게 된 값(판정 점수와 결과, 임베딩 토큰, 판정 호출 수와 토큰)도
+     * 함께 남기고, 답변이 FAQ 든 모델이든 같다. baseline 은 이 값을 모두 null 로 둔다.
      * 지연 시간은 open() 에 들어온 때부터 기록 직전까지다(FAQ 판정 시간을 포함한다). 기록 시점에 시작만 하고 끝나지 않은
      * 모델 호출은 사용량 없이 호출 수에만 잡힌다.
      */
@@ -197,16 +215,23 @@ public class ChatStreamService {
         private final long startedNanos;
         private final Instant acceptedAt;
         private final boolean faqAnswer;
+        private final FaqRoutingMetrics routing;
         private final AtomicBoolean recorded = new AtomicBoolean();
 
         MetricsRecorder(
-                UUID requestId, long userMessageId, long startedNanos, Instant acceptedAt, boolean faqAnswer
+                UUID requestId,
+                long userMessageId,
+                long startedNanos,
+                Instant acceptedAt,
+                boolean faqAnswer,
+                FaqRoutingMetrics routing
         ) {
             this.requestId = requestId;
             this.userMessageId = userMessageId;
             this.startedNanos = startedNanos;
             this.acceptedAt = acceptedAt;
             this.faqAnswer = faqAnswer;
+            this.routing = routing;
         }
 
         void record(MetricsStatus status, LlmUsageLedger usage) {
@@ -221,9 +246,23 @@ public class ChatStreamService {
                 ChatMetricsResult result = faqAnswer
                         ? ChatMetricsResult.ofFaq(status, summary, modelUsage, latencyMs, acceptedAt)
                         : ChatMetricsResult.ofLlm(status, summary, modelUsage, latencyMs, acceptedAt);
-                chatMetricsService.finish(requestId, userMessageId, result);
+                chatMetricsService.finish(requestId, userMessageId, result.withRouting(routing, jevMetricsJson()));
             } catch (RuntimeException exception) {
                 log.warn("Recording chat metrics failed. requestId={}", requestId, exception);
+            }
+        }
+
+        private String jevMetricsJson() {
+            if (routing == null || routing.status() == null) {
+                return null;
+            }
+
+            try {
+                return objectMapper.writeValueAsString(
+                        new JevMetrics(routing.decisionCalls(), routing.decisionTokens()));
+            } catch (RuntimeException exception) {
+                log.warn("Serializing decision metrics failed. requestId={}", requestId, exception);
+                return null;
             }
         }
 

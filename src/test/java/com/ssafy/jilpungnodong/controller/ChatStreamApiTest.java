@@ -3,6 +3,7 @@ package com.ssafy.jilpungnodong.controller;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.service.FaqAnswerDecisionService;
 import com.ssafy.jilpungnodong.service.FaqService;
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
@@ -589,13 +590,7 @@ class ChatStreamApiTest {
 
         @Test
         void acceptedFaqUsesSharedStreamAndSavesSources() throws Exception {
-            FaqMatch faq = org.mockito.Mockito.mock(FaqMatch.class);
-            when(faq.getFaqId()).thenReturn(5L);
-            when(faq.getTitle()).thenReturn("연차 사용");
-            when(faq.getAnswer()).thenReturn("FAQ 답변");
-            when(faqSearch.search(QUESTION)).thenReturn(List.of(faq));
-            when(faqDecision.evaluate(QUESTION, List.of(faq), null))
-                    .thenReturn(new FaqAnswerDecision(FaqAnswerDecisionStatus.ACCEPTED, faq, null, null, 0, null));
+            acceptedFaq();
             stubQuestion();
             when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
                     .thenReturn(assistantMessage());
@@ -620,14 +615,21 @@ class ChatStreamApiTest {
             assertThat(result.llmCallCount()).isZero();
             assertThat(result.inputTokens()).isNull();
             assertThat(result.outputTokens()).isNull();
+            // 판정 점수와 결과, 후보 검색 임베딩 토큰, 판정 호출 수와 토큰이 함께 남는다.
+            assertThat(result.faqSimilarity()).isEqualTo(0.93);
+            assertThat(result.jevResult()).isEqualTo("ACCEPTED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":2,"totalTokens":242}"""));
         }
 
         @ParameterizedTest
         @EnumSource(
                 value = FaqAnswerDecisionStatus.class, names = {"REJECTED", "UNDETERMINED"})
         void unacceptedFaqFallsBackWithOriginalQuestion(FaqAnswerDecisionStatus status) throws Exception {
+            stubSearch(14L);
             when(faqDecision.evaluate(QUESTION, List.of(), null))
-                    .thenReturn(new FaqAnswerDecision(status, null, null, null, 0, null));
+                    .thenReturn(new FaqAnswerDecision(status, null, null, null, 0, 120L, 0.55, 1));
             stubQuestion();
             stubAnswer(Flux.just("LLM 답변"));
             when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
@@ -639,8 +641,141 @@ class ChatStreamApiTest {
             verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
             verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any());
             // 목 스트림은 모델 호출을 기록하지 않아 응답 종류가 비어 있다. FAQ 로 남지 않는 것만 확인한다.
-            assertThat(verifySingleFinish(MetricsStatus.SUCCESS, events).responseType())
-                    .isNotEqualTo(MetricsResponseType.FAQ);
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS, events);
+            assertThat(result.responseType()).isNotEqualTo(MetricsResponseType.FAQ);
+            // 모델 경로로 답해도 판정 값은 같은 요청의 지표에 남는다.
+            assertThat(result.faqSimilarity()).isEqualTo(0.55);
+            assertThat(result.jevResult()).isEqualTo(status.name());
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":120}"""));
+        }
+
+        @Test
+        @DisplayName("판정 호출의 토큰을 알 수 없으면 jev_metrics 의 totalTokens 는 null 이다")
+        void unknownDecisionTokensStayNull() throws Exception {
+            stubSearch(null);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(
+                    new FaqAnswerDecision(FaqAnswerDecisionStatus.UNDETERMINED, null, null, null, 0, null, null, 1));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            streamBody(REQUEST_BODY);
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS);
+            assertThat(result.faqSimilarity()).isNull();
+            assertThat(result.jevResult()).isEqualTo("UNDETERMINED");
+            assertThat(result.embeddingTokens()).isNull();
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":null}"""));
+        }
+
+        @Test
+        @DisplayName("판정 중 예외가 나도 검색에서 얻은 임베딩 토큰은 남기고 판정 값은 비운다")
+        void decisionFailureKeepsEmbeddingTokens() throws Exception {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenThrow(new IllegalStateException("boom"));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            streamBody(REQUEST_BODY);
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS);
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(result.faqSimilarity()).isNull();
+            assertThat(result.jevResult()).isNull();
+            assertThat(result.jevMetrics()).isNull();
+        }
+
+        @Test
+        @DisplayName("후보 검색이 실패하면 FAQ 판정 값은 모두 null 이고 모델 경로로 답한다")
+        void searchFailureLeavesRoutingMetricsNull() throws Exception {
+            when(faqSearch.search(QUESTION)).thenThrow(new IllegalStateException("embedding down"));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            streamBody(REQUEST_BODY);
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS);
+            assertThat(result.faqSimilarity()).isNull();
+            assertThat(result.jevResult()).isNull();
+            assertThat(result.embeddingTokens()).isNull();
+            assertThat(result.jevMetrics()).isNull();
+            verifyNoInteractions(faqDecision);
+        }
+
+        @Test
+        @DisplayName("연결이 끊겨 CANCELLED 로 끝나도 이미 알게 된 임베딩과 판정 값을 남긴다")
+        void cancelledRequestKeepsRoutingMetrics() throws Exception {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.REJECTED, null, null, null, 0, 120L, 0.55, 1));
+            stubQuestion();
+            CountDownLatch cancelled = new CountDownLatch(1);
+            stubAnswer(Flux.concat(Flux.just("일부"), Flux.never()).doOnCancel(cancelled::countDown));
+
+            MvcResult started = mvc.perform(ask(REQUEST_BODY, bearer()))
+                    .andExpect(request().asyncStarted())
+                    .andReturn();
+            await().atMost(Duration.ofSeconds(10)).until(() ->
+                    started.getResponse().getContentAsString(StandardCharsets.UTF_8).contains("event:delta"));
+
+            notifyDisconnect(started);
+
+            assertThat(cancelled.await(10, TimeUnit.SECONDS)).as("model subscription cancelled").isTrue();
+            verify(metrics, timeout(10_000)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
+            verify(metrics, after(500).times(1))
+                    .finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.CANCELLED);
+            assertThat(result.faqSimilarity()).isEqualTo(0.55);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":120}"""));
+            // 모델 사용량은 스트림 끝에서야 보고되므로 취소 시점에 알 수 없는 값은 추정하지 않고 비워 둔다.
+            assertThat(result.inputTokens()).isNull();
+            assertThat(result.outputTokens()).isNull();
+        }
+
+        @Test
+        @DisplayName("모델 스트림이 오류로 끝나 FAILED 여도 임베딩과 판정 값을 남긴다")
+        void failedRequestKeepsRoutingMetrics() throws Exception {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.UNDETERMINED, null, null, null, 0, null, 0.8, 1));
+            stubQuestion();
+            stubAnswer(Flux.concat(Flux.just("일부"), Flux.error(new IllegalStateException("model down"))));
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED, events);
+            assertThat(result.faqSimilarity()).isEqualTo(0.8);
+            assertThat(result.jevResult()).isEqualTo("UNDETERMINED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":null}"""));
+        }
+
+        private FaqMatch acceptedFaq() {
+            FaqMatch faq = org.mockito.Mockito.mock(FaqMatch.class);
+            when(faq.getFaqId()).thenReturn(5L);
+            when(faq.getTitle()).thenReturn("연차 사용");
+            when(faq.getAnswer()).thenReturn("FAQ 답변");
+            when(faqSearch.search(QUESTION)).thenReturn(new FaqSearchResult(List.of(faq), 14L));
+            when(faqDecision.evaluate(QUESTION, List.of(faq), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.ACCEPTED, faq, null, null, 0, 242L, 0.93, 2));
+            return faq;
+        }
+
+        private void stubSearch(Long embeddingTokens) {
+            when(faqSearch.search(QUESTION)).thenReturn(new FaqSearchResult(List.of(), embeddingTokens));
         }
     }
 
