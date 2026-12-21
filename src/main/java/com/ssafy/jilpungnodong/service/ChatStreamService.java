@@ -8,8 +8,12 @@ import com.ssafy.jilpungnodong.dto.chat.ChatStreamDone;
 import com.ssafy.jilpungnodong.dto.chat.ChatStreamError;
 import com.ssafy.jilpungnodong.dto.chat.ChatStreamMeta;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
+import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
+import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
 import com.ssafy.jilpungnodong.dto.metrics.ChatMetricsResult;
 import com.ssafy.jilpungnodong.dto.metrics.LlmUsageSummary;
+import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
@@ -57,6 +61,9 @@ public class ChatStreamService {
     private final ChatMessageService chatMessageService;
     private final ChatMetricsService chatMetricsService;
     private final ObjectProvider<McpChatService> mcpChatServiceProvider;
+    private final FaqService faqService;
+    private final FaqAnswerDecisionService faqAnswerDecisionService;
+    private final AnswerMode answerMode;
     private final ObjectMapper objectMapper;
     private final Duration idleTimeout;
     private final Duration maxDuration;
@@ -69,13 +76,19 @@ public class ChatStreamService {
             ChatMessageService chatMessageService,
             ChatMetricsService chatMetricsService,
             ObjectProvider<McpChatService> mcpChatServiceProvider,
+            FaqService faqService,
+            FaqAnswerDecisionService faqAnswerDecisionService,
             ObjectMapper objectMapper,
+            @Value("${app.chat.answer-mode:baseline}") AnswerMode answerMode,
             @Value("${app.chat.stream-idle-timeout:60s}") Duration idleTimeout,
             @Value("${app.chat.stream-max-duration:10m}") Duration maxDuration
     ) {
         this.chatMessageService = chatMessageService;
         this.chatMetricsService = chatMetricsService;
         this.mcpChatServiceProvider = mcpChatServiceProvider;
+        this.faqService = faqService;
+        this.faqAnswerDecisionService = faqAnswerDecisionService;
+        this.answerMode = answerMode;
         this.objectMapper = objectMapper;
         this.idleTimeout = idleTimeout;
         this.maxDuration = maxDuration;
@@ -83,11 +96,12 @@ public class ChatStreamService {
 
     /**
      * 질문을 저장하고 답변 스트림을 연다. 스트림이 시작되기 전의 오류는 예외로 던져 JSON 오류 응답이 된다.
-     * 입력 검증, AI 사용 가능 여부 확인, 질문 저장 순서이므로 검증에 실패하거나 AI 를 쓸 수 없으면 질문을 저장하지 않는다.
-     * stream() 이 던지는 예외는 감싸지 않는다(질문은 이미 저장된 뒤이다).
+     * 입력 검증, 방 접근 권한 확인, FAQ 판정(optimized 모드일 때만), AI 사용 가능 여부 확인, 질문 저장 순서이므로 그 앞에서
+     * 막힌 요청은 질문을 저장하지 않는다. FAQ 가 채택되면 모델을 부르지 않고 FAQ 답변을 같은 스트림으로 보낸다.
+     * 스트림을 만드는 중의 예외는 감싸지 않는다(질문은 이미 저장된 뒤이다).
      *
-     * 지표는 질문 저장 뒤부터 남긴다. 검증이나 AI 사용 가능 여부 확인에서 막힌 요청과 질문 저장에 실패한 요청은 행을 만들지
-     * 않는다. 접수 뒤 스트림이 열리기 전에 예외가 나면 FAILED 로 남기고 예외는 그대로 던진다(500 응답은 그대로이다).
+     * 지표는 질문 저장 뒤부터 남긴다. 그 앞에서 막힌 요청과 질문 저장에 실패한 요청은 행을 만들지 않는다. 접수 뒤 스트림이
+     * 열리기 전에 예외가 나면 FAILED 로 남기고 예외는 그대로 던진다(500 응답은 그대로이다).
      * 지표의 요청 식별자는 meta 이벤트의 requestId 와 같다.
      */
     public SseEmitter open(Long memberId, long roomId, CreateChatMessageRequest request) {
@@ -95,9 +109,11 @@ public class ChatStreamService {
         // PostgreSQL timestamptz 는 마이크로초 정밀도라 미리 맞춰 두면 저장한 값과 읽은 값이 같다.
         Instant acceptedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         validate(roomId, request);
+        chatMessageService.validateRoomAccess(memberId, roomId);
 
-        McpChatService mcpChatService = mcpChatServiceProvider.getIfAvailable();
-        if (mcpChatService == null) {
+        FaqMatch faq = answerMode == AnswerMode.OPTIMIZED ? findAcceptedFaq(request.content()) : null;
+        McpChatService mcpChatService = faq == null ? mcpChatServiceProvider.getIfAvailable() : null;
+        if (faq == null && mcpChatService == null) {
             throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
         }
 
@@ -108,7 +124,9 @@ public class ChatStreamService {
 
         AssistantStream assistant = null;
         try {
-            assistant = mcpChatService.stream(roomId, memberId, request.content());
+            assistant = faq == null
+                    ? mcpChatService.stream(roomId, memberId, request.content()) : faqStream(faq);
+            String responseType = faq == null ? RESPONSE_TYPE_LLM : SourceItem.TYPE_FAQ;
 
             SseEmitter emitter = new SseEmitter(maxDuration.toMillis());
             ChatStreamMeta meta = new ChatStreamMeta(requestId.toString(), roomId, question.messageId());
@@ -118,7 +136,8 @@ public class ChatStreamService {
                     metrics,
                     memberId,
                     roomId,
-                    question.messageId()
+                    question.messageId(),
+                    responseType
             );
             session.start(assistant.content(), meta);
             return emitter;
@@ -126,6 +145,28 @@ public class ChatStreamService {
             metrics.record(MetricsStatus.FAILED, assistant != null ? assistant.usage() : new LlmUsageLedger());
             throw exception;
         }
+    }
+
+    private FaqMatch findAcceptedFaq(String question) {
+        try {
+            FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, faqService.search(question), null);
+            return decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
+        } catch (RuntimeException exception) {
+            log.warn("FAQ routing failed. Trying LLM path. errorType={}", exception.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private AssistantStream faqStream(FaqMatch faq) {
+        SourceCollector sources = new SourceCollector();
+        sources.addAll(List.of(new SourceItem(
+                SourceItem.TYPE_FAQ, faq.getFaqId(), SourceItem.FAQ_SOURCE_NAME, faq.getSourceKey(),
+                faq.getTitle(), faq.getQuestion(), faq.getAnswer(), null, null, faq.getSimilarity())));
+        return new AssistantStream(Flux.just(faq.getAnswer()), sources);
+    }
+
+    enum AnswerMode {
+        BASELINE, OPTIMIZED
     }
 
     private void validate(long roomId, CreateChatMessageRequest request) {
@@ -208,6 +249,7 @@ public class ChatStreamService {
         private final Long memberId;
         private final long roomId;
         private final long userMessageId;
+        private final String responseType;
         private final AtomicReference<State> state = new AtomicReference<>(State.STREAMING);
         private final StringBuilder answer = new StringBuilder();
 
@@ -217,7 +259,8 @@ public class ChatStreamService {
                 MetricsRecorder metrics,
                 Long memberId,
                 long roomId,
-                long userMessageId
+                long userMessageId,
+                String responseType
         ) {
             this.emitter = emitter;
             this.sources = assistant.sources();
@@ -226,6 +269,7 @@ public class ChatStreamService {
             this.memberId = memberId;
             this.roomId = roomId;
             this.userMessageId = userMessageId;
+            this.responseType = responseType;
         }
 
         /**
@@ -295,7 +339,7 @@ public class ChatStreamService {
                 JsonNode sourcesJson = objectMapper.valueToTree(items);
                 ChatMessageResponse saved = chatMessageService.createAssistantMessage(
                         memberId, roomId, userMessageId, text, sourcesJson);
-                done = new ChatStreamDone(saved.messageId(), RESPONSE_TYPE_LLM, items);
+                done = new ChatStreamDone(saved.messageId(), responseType, items);
             } catch (RuntimeException exception) {
                 // 스트리밍 중 방이 삭제된 경우처럼 예상 가능한 업무 오류는 스택트레이스 없이 남긴다.
                 // 이벤트의 errorCode 는 둘 다 INTERNAL_ERROR 이다(스트림 중 그 밖의 실패는 INTERNAL_ERROR 로 정한 명세).

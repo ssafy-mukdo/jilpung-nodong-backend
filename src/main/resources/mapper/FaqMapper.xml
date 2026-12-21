@@ -53,7 +53,7 @@
     </update>
 
     <select id="search" resultType="com.ssafy.jilpungnodong.dto.search.FaqMatch">
-        SELECT faq_id, source_key, category, title, question, answer, active,
+        SELECT faq_id, source_key, category, title, question, answer, source_url, active,
                1 - (embedding &lt;=&gt; CAST(#{queryEmbedding, typeHandler=com.ssafy.jilpungnodong.mapper.typehandler.VectorTypeHandler} AS vector)) AS similarity
         FROM faq
         WHERE embedding IS NOT NULL

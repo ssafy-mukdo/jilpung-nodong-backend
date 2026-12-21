@@ -80,3 +80,19 @@ ingest:
 search:
   faq-similarity-threshold: 0.80
   case-similarity-threshold: 0.60
+
+faq:
+  decision:
+    provider: ${FAQ_DECISION_PROVIDER:gemini}
+    acceptance-threshold: 0.90
+    rejection-threshold: 0.10
+    timeout: 5s
+    gemini:
+      api-key: ${GEMINI_API_KEY:}
+    jev:
+      api-key: ${JEV_API_KEY:}
+      model: ${JEV_MODEL:jev-1.16.0}
+
+app:
+  chat:
+    answer-mode: ${CHAT_ANSWER_MODE:baseline}
