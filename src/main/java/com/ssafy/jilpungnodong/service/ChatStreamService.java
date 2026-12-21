@@ -20,6 +20,7 @@ import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -66,6 +67,7 @@ public class ChatStreamService {
 
     static final int MAX_CONTENT_LENGTH = 2000;
     static final String RESPONSE_TYPE_LLM = "LLM";
+    private static final int MAX_CAUSE_DEPTH = 10;
 
     private final ChatMessageService chatMessageService;
     private final ChatMetricsService chatMetricsService;
@@ -305,6 +307,21 @@ public class ChatStreamService {
     }
 
     /**
+     * 오류나 그 원인 체인에 McpToolUnavailableException 이 있는지 본다. 지금 Spring AI 는 예외를 그대로 전달하지만,
+     * 버전이나 중간 연산자가 감싸도 알아보도록 원인을 따라간다. 순환 참조에 대비해 깊이를 제한한다.
+     */
+    private static boolean isToolUnavailable(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof McpToolUnavailableException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    /**
      * 요청 하나의 스트림 상태를 들고 있는 구독자. 답변 조각은 publishOn 워커 한 곳에서 순서대로 들어온다.
      *
      * 상태는 STREAMING, SAVING, TERMINATED 순으로만 간다. 정상 종료(onComplete)는 STREAMING 에서 SAVING 으로
@@ -391,7 +408,9 @@ public class ChatStreamService {
 
             log.warn("Chat stream failed. roomId={}, userMessageId={}", roomId, userMessageId, error);
             metrics.record(MetricsStatus.FAILED, usage);
-            finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
+            finish("error", isToolUnavailable(error)
+                    ? ChatStreamError.toolUnavailable()
+                    : ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
         }
 
         @Override

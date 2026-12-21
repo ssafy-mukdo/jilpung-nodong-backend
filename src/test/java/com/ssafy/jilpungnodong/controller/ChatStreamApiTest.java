@@ -17,6 +17,7 @@ import com.ssafy.jilpungnodong.entity.MetricsResponseType;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
 import com.ssafy.jilpungnodong.service.ChatMessageService;
@@ -457,9 +458,54 @@ class ChatStreamApiTest {
 
         assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
         JsonNode error = json.readTree(events.get(2).data());
-        assertThat(error.propertyNames()).containsExactly("errorCode", "message");
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message", "actions");
         assertThat(error.get("errorCode").asString()).isEqualTo("INTERNAL_ERROR");
         assertThat(error.get("message").asString()).isEqualTo(ErrorCode.INTERNAL_ERROR.getMessage());
+        assertThat(error.get("actions").isArray()).isTrue();
+        assertThat(error.get("actions")).isEmpty();
+        verifySingleFinish(MetricsStatus.FAILED, events);
+    }
+
+    @Test
+    @DisplayName("도구를 쓸 수 없어 스트림이 실패하면 delta 없이 error TOOL_UNAVAILABLE 과 안내 동작으로 끝나고 저장은 없다")
+    void toolUnavailableBeforeAnyDelta() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.error(new McpToolUnavailableException("도구 목록 실패", new IllegalStateException("connect"))));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
+        assertToolUnavailable(events.get(1));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+        verifySingleFinish(MetricsStatus.FAILED, events);
+    }
+
+    @Test
+    @DisplayName("McpToolUnavailableException 이 다른 예외의 원인으로 감싸여 와도 error TOOL_UNAVAILABLE 이다")
+    void toolUnavailableWrappedInCause() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.error(new RuntimeException("wrapper",
+                new IllegalStateException("middle", new McpToolUnavailableException("도구 호출 실패", null)))));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
+        assertToolUnavailable(events.get(1));
+        verifySingleFinish(MetricsStatus.FAILED, events);
+    }
+
+    @Test
+    @DisplayName("일부 답변이 나간 뒤 도구가 실패해도 error TOOL_UNAVAILABLE 이고 부분 답변은 저장하지 않는다")
+    void toolUnavailableAfterSomeDeltas() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.concat(Flux.just("일부 답변"),
+                Flux.error(new McpToolUnavailableException("도구 호출 실패", new IllegalStateException("denied")))));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+        assertToolUnavailable(events.get(2));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
         verifySingleFinish(MetricsStatus.FAILED, events);
     }
 
@@ -963,8 +1009,20 @@ class ChatStreamApiTest {
     private void assertAiUnavailable(SseEvent event) {
         assertThat(event.name()).isEqualTo("error");
         JsonNode error = json.readTree(event.data());
-        assertThat(error.propertyNames()).containsExactly("errorCode", "message");
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message", "actions");
         assertThat(error.get("errorCode").asString()).isEqualTo("AI_UNAVAILABLE");
         assertThat(error.get("message").asString()).isEqualTo("답변을 완료하지 못했습니다.");
+        assertThat(error.get("actions").isArray()).isTrue();
+        assertThat(error.get("actions")).isEmpty();
+    }
+
+    private void assertToolUnavailable(SseEvent event) {
+        assertThat(event.name()).isEqualTo("error");
+        JsonNode error = json.readTree(event.data());
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message", "actions");
+        assertThat(error.get("errorCode").asString()).isEqualTo("TOOL_UNAVAILABLE");
+        assertThat(error.get("message").asString()).isEqualTo("상담 자료를 조회하지 못해 답변하지 못했습니다.");
+        assertThat(error.get("actions")).extracting(JsonNode::asString)
+                .containsExactly("CONNECT_COUNSELOR", "ASK_BOARD");
     }
 }

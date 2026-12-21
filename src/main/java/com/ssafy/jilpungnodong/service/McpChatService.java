@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -35,8 +36,9 @@ public class McpChatService {
      * 출처 수집기와 사용량 기록은 이 호출 전용이라 다른 질문과 섞이지 않는다.
      *
      * 인자 검사는 호출 즉시 던진다(IllegalArgumentException). 도구 목록은 구독할 때 읽는다. MCP 클라이언트가 첫 사용 때
-     * 자기 자신에 접속하므로, 접속 실패는 이 메서드가 아니라 content 의 오류 신호로 도착한다. 구독 한 번에 질문 하나를
-     * 처리하는 것을 전제로 하며, 같은 AssistantStream 을 다시 구독하면 출처가 중복해서 쌓인다.
+     * 자기 자신에 접속하므로, 접속 실패는 이 메서드가 아니라 content 의 McpToolUnavailableException 오류 신호로 도착한다.
+     * 도구 호출이 실패할 때도 같은 예외로 끝난다(CollectingToolCallback). 구독 한 번에 질문 하나를 처리하는 것을 전제로
+     * 하며, 같은 AssistantStream 을 다시 구독하면 출처가 중복해서 쌓인다.
      */
     public AssistantStream stream(long roomId, long memberId, String question) {
         if (roomId <= 0 || memberId <= 0) {
@@ -49,9 +51,7 @@ public class McpChatService {
         SourceCollector collector = new SourceCollector();
         LlmUsageLedger ledger = new LlmUsageLedger();
         Flux<String> content = Flux.defer(() -> {
-            ToolCallback[] tools = Arrays.stream(mcpTools.getToolCallbacks())
-                    .map(callback -> (ToolCallback) new CollectingToolCallback(callback, collector))
-                    .toArray(ToolCallback[]::new);
+            ToolCallback[] tools = collectingTools(collector);
             return chatClient.prompt()
                     .user(question)
                     .tools((Object[]) tools)
@@ -62,5 +62,17 @@ public class McpChatService {
         });
 
         return new AssistantStream(content, collector, ledger);
+    }
+
+    private ToolCallback[] collectingTools(SourceCollector collector) {
+        ToolCallback[] callbacks;
+        try {
+            callbacks = mcpTools.getToolCallbacks();
+        } catch (RuntimeException e) {
+            throw new McpToolUnavailableException("MCP 도구 목록을 가져오지 못했습니다.", e);
+        }
+        return Arrays.stream(callbacks)
+                .map(callback -> (ToolCallback) new CollectingToolCallback(callback, collector))
+                .toArray(ToolCallback[]::new);
     }
 }

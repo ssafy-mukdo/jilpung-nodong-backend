@@ -3,6 +3,7 @@ package com.ssafy.jilpungnodong.service;
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.Member;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.McpInternalToken;
 import com.ssafy.jilpungnodong.security.McpInternalTokenFilter;
@@ -367,7 +368,7 @@ class McpLoopbackIntegrationTest {
     }
 
     @Test
-    @DisplayName("소유자가 아니면 도구가 오류를 돌려주고 검색은 하지 않으며 출처도 비어 있다")
+    @DisplayName("소유자가 아니면 도구가 오류를 돌려줘 McpToolUnavailableException 으로 끝나고 검색은 하지 않으며 출처도 비어 있다")
     void notOwnerIsRejected() {
         when(accessVerifier.isOwner(101L, 8L)).thenReturn(false);
         SourceCollector collector = new SourceCollector();
@@ -375,7 +376,8 @@ class McpLoopbackIntegrationTest {
         assertThatThrownBy(() -> collecting("search_cases", collector).call(
                 "{\"query\":\"연차 수당\"}",
                 context(101L, 8L)
-        )).isInstanceOf(ToolExecutionException.class)
+        )).isInstanceOf(McpToolUnavailableException.class)
+                .cause().isInstanceOf(ToolExecutionException.class)
                 .hasMessageContaining("접근할 수 없어");
 
         verify(counselCaseSearch, never()).search(anyString(), anyInt());
@@ -383,14 +385,15 @@ class McpLoopbackIntegrationTest {
     }
 
     @Test
-    @DisplayName("roomId/memberId 를 넘기지 않으면 도구가 오류를 돌려주고 소유자 확인도 하지 않는다")
+    @DisplayName("roomId/memberId 를 넘기지 않으면 도구가 오류를 돌려줘 McpToolUnavailableException 으로 끝나고 소유자 확인도 하지 않는다")
     void missingMetaIsRejected() {
         SourceCollector collector = new SourceCollector();
 
         assertThatThrownBy(() -> collecting("search_cases", collector).call(
                 "{\"query\":\"연차 수당\"}",
                 new ToolContext(Map.of())
-        )).isInstanceOf(ToolExecutionException.class);
+        )).isInstanceOf(McpToolUnavailableException.class)
+                .hasCauseInstanceOf(ToolExecutionException.class);
 
         verify(accessVerifier, never()).isOwner(anyLong(), anyLong());
         verify(counselCaseSearch, never()).search(anyString(), anyInt());
