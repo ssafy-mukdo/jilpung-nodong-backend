@@ -37,7 +37,10 @@ class SearchToolServiceTest {
     private final CounselCaseSearchService counselCaseSearch = mock(CounselCaseSearchService.class);
     private final RulingSearchService rulingSearch = mock(RulingSearchService.class);
     private final ChatRoomAccessService accessVerifier = mock(ChatRoomAccessService.class);
-    private final SearchToolService tools = new SearchToolService(counselCaseSearch, rulingSearch, accessVerifier);
+    // 세 값을 서로 다르게 둔다. 도구 결과의 similarityThreshold 가 도구마다 맞는 값인지 가리기 위해서다.
+    private final SearchProperties properties = new SearchProperties(0.81, 0.62, 0.73);
+    private final SearchToolService tools =
+            new SearchToolService(counselCaseSearch, rulingSearch, accessVerifier, properties);
 
     private ListAppender<ILoggingEvent> logs;
 
@@ -95,6 +98,41 @@ class SearchToolServiceTest {
             assertThat(item.docNo()).isEqualTo("근로기준정책과-30");
             assertThat(item.answeredAt()).isEqualTo("2024-03-15");
         });
+    }
+
+    @Test
+    @DisplayName("search_cases 결과에는 search.counsel-case-similarity-threshold 가 similarityThreshold 로 실린다")
+    void searchCasesCarriesCounselCaseThreshold() {
+        when(accessVerifier.isOwner(101L, 7L)).thenReturn(true);
+        when(counselCaseSearch.search("연차", 3)).thenReturn(List.of(faq(1L, "연차 수당", "답변", 0.5)));
+
+        SearchToolResult result = tools.searchCases("연차", null, meta(101L, 7L));
+
+        assertThat(result.similarityThreshold()).isEqualTo(0.73);
+        // 기준 미만인 항목도 similarity 를 그대로 싣는다. 모델이 약한 후보를 가려낼 근거다.
+        assertThat(result.items()).singleElement().satisfies(item -> assertThat(item.similarity()).isEqualTo(0.5));
+    }
+
+    @Test
+    @DisplayName("search_rulings 결과에는 search.case-similarity-threshold 가 similarityThreshold 로 실린다")
+    void searchRulingsCarriesCaseThreshold() {
+        when(accessVerifier.isOwner(5L, 9L)).thenReturn(true);
+        when(rulingSearch.search("해고", 3)).thenReturn(List.of(ruling(30L, "해고 예고", "답변", 0.7)));
+
+        SearchToolResult result = tools.searchRulings("해고", null, meta(5L, 9L));
+
+        assertThat(result.similarityThreshold()).isEqualTo(0.62);
+    }
+
+    @Test
+    @DisplayName("검색 결과가 0건이어도 similarityThreshold 는 실린다")
+    void emptyResultStillCarriesThreshold() {
+        when(accessVerifier.isOwner(1L, 2L)).thenReturn(true);
+        when(counselCaseSearch.search("연차", 3)).thenReturn(List.of());
+        when(rulingSearch.search("연차", 3)).thenReturn(List.of());
+
+        assertThat(tools.searchCases("연차", null, meta(1L, 2L)).similarityThreshold()).isEqualTo(0.73);
+        assertThat(tools.searchRulings("연차", null, meta(1L, 2L)).similarityThreshold()).isEqualTo(0.62);
     }
 
     @Test

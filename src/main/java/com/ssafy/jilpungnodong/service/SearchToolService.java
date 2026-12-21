@@ -45,15 +45,18 @@ public class SearchToolService {
     private final CounselCaseSearchService counselCaseSearch;
     private final RulingSearchService rulingSearch;
     private final ChatRoomAccessService accessVerifier;
+    private final SearchProperties properties;
 
     public SearchToolService(
             CounselCaseSearchService counselCaseSearch,
             RulingSearchService rulingSearch,
-            ChatRoomAccessService accessVerifier
+            ChatRoomAccessService accessVerifier,
+            SearchProperties properties
     ) {
         this.counselCaseSearch = counselCaseSearch;
         this.rulingSearch = rulingSearch;
         this.accessVerifier = accessVerifier;
+        this.properties = properties;
     }
 
     @McpTool(
@@ -62,8 +65,14 @@ public class SearchToolService {
                     Searches Korean labor counseling Q&A (상담 문답 FAQ) for entries similar to the query. \
                     Use this first for practical workplace questions such as wages, dismissal, working hours, \
                     leave and severance. \
-                    Returns the most similar question/answer pairs as sources; \
-                    an empty list means nothing relevant was found."""
+                    Returns the most similar question/answer pairs as sources. \
+                    Each item has a similarity (0 to 1, higher is more similar) \
+                    and the result has a similarityThreshold. \
+                    An item with similarity at or above similarityThreshold meets the bar. \
+                    When too few items meet it, the top few are still returned as a fallback, so an item whose \
+                    similarity is below similarityThreshold is only a weak candidate: \
+                    use it only after checking that it really matches the user's situation. \
+                    If every item is below similarityThreshold, also call search_rulings before answering."""
     )
     public SearchToolResult searchCases(
             @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true)
@@ -80,7 +89,10 @@ public class SearchToolService {
                 () -> counselCaseSearch.search(query, clampLimit(limit))
         );
 
-        return new SearchToolResult(matches.stream().map(SearchToolService::toItem).toList());
+        return new SearchToolResult(
+                matches.stream().map(SearchToolService::toItem).toList(),
+                properties.counselCaseSimilarityThreshold()
+        );
     }
 
     @McpTool(
@@ -88,8 +100,13 @@ public class SearchToolService {
             description = """
                     Searches Korean Ministry of Employment and Labor administrative interpretations (고용노동부 질의회시) \
                     for entries similar to the query. Use this when the question needs a legal interpretation or \
-                    judgment of how a labor law applies. Returns the most similar rulings as sources; \
-                    an empty list means nothing relevant was found."""
+                    judgment of how a labor law applies. Returns the most similar rulings as sources. \
+                    Each item has a similarity (0 to 1, higher is more similar) \
+                    and the result has a similarityThreshold. \
+                    An item with similarity at or above similarityThreshold meets the bar. \
+                    When too few items meet it, the top few are still returned as a fallback, so an item whose \
+                    similarity is below similarityThreshold is only a weak candidate: \
+                    use it only after checking that it really matches the user's situation."""
     )
     public SearchToolResult searchRulings(
             @McpToolParam(description = "Natural-language question to search for, in Korean.", required = true)
@@ -102,7 +119,10 @@ public class SearchToolService {
 
         List<CaseMatch> matches = guarded("search_rulings", query, () -> rulingSearch.search(query, clampLimit(limit)));
 
-        return new SearchToolResult(matches.stream().map(SearchToolService::toItem).toList());
+        return new SearchToolResult(
+                matches.stream().map(SearchToolService::toItem).toList(),
+                properties.caseSimilarityThreshold()
+        );
     }
 
     /** 소유자 확인을 마친 뒤에 부른다. 검색 중 던져진 예기치 않은 런타임 예외를 일반 문구로 바꾼다. */

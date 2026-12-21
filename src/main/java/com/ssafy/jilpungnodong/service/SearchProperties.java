@@ -4,13 +4,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
- * 검색 유사도 임계값(1 - 코사인 거리).
- * 임시: 실제 질문으로 유사도 분포를 확인한 뒤 확정한다.
+ * 검색 유사도 기준값(유사도 = 1 - 코사인 거리). 이 값 미만은 약한 후보로 표시되며,
+ * 기준 이상인 결과가 부족하면 상위 3건(limit 이 더 작으면 limit 건)까지는 기준과 무관하게 반환된다(SimilarityFallback).
+ * 2026-12 바꿔 말하기 20문항과 질의회시 6문항의 유사도 분포로 정했다.
+ *
+ * faqSimilarityThreshold: 현재 검색 필터로 쓰지 않는다.
+ * caseSimilarityThreshold: search_rulings 가 "기준 충족"으로 보는 유사도.
+ * counselCaseSimilarityThreshold: search_cases 가 "기준 충족"으로 보는 유사도.
  */
 @ConfigurationProperties(prefix = "search")
 public record SearchProperties(
         @DefaultValue("0.80") double faqSimilarityThreshold,
-        @DefaultValue("0.60") double caseSimilarityThreshold
+        @DefaultValue("0.60") double caseSimilarityThreshold,
+        @DefaultValue("0.70") double counselCaseSimilarityThreshold
 ) {
 
     public SearchProperties {
@@ -19,6 +25,9 @@ public record SearchProperties(
         }
         if (!isRatio(caseSimilarityThreshold)) {
             throw new IllegalArgumentException("search.case-similarity-threshold는 0 이상 1 이하여야 합니다.");
+        }
+        if (!isRatio(counselCaseSimilarityThreshold)) {
+            throw new IllegalArgumentException("search.counsel-case-similarity-threshold는 0 이상 1 이하여야 합니다.");
         }
     }
 

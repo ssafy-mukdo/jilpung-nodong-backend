@@ -341,6 +341,8 @@ class McpLoopbackIntegrationTest {
         verify(accessVerifier).isOwner(101L, 7L);
         verify(counselCaseSearch).search("연차 수당", 2);
         assertThat(result).contains("연차 수당");
+        // 기준값은 search.counsel-case-similarity-threshold(기본 0.70)이고, 문자열 안의 JSON 이라 따옴표가 이스케이프되어 있다.
+        assertThat(result).contains("\\\"similarityThreshold\\\":0.7");
         assertThat(collector.snapshot()).extracting(SourceItem::type, SourceItem::id, SourceItem::sourceName)
                 .containsExactly(tuple("FAQ", 1L, "faq"), tuple("FAQ", 2L, "faq"));
     }

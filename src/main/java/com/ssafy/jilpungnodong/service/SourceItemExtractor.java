@@ -1,9 +1,9 @@
 package com.ssafy.jilpungnodong.service;
 
-import com.ssafy.jilpungnodong.dto.search.SearchToolResult;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import tools.jackson.databind.DeserializationFeature;
@@ -50,8 +50,13 @@ final class SourceItemExtractor {
                 collect(element, found, depth + 1);
             }
         } else if (node.isObject() && node.has("items")) {
-            SearchToolResult result = MAPPER.treeToValue(node, SearchToolResult.class);
-            found.addAll(result.items());
+            // SearchToolResult 전체가 아니라 items 만 읽는다. similarityThreshold 는 출처 수집에 필요 없고,
+            // 이 필드가 없는 예전 JSON 도 받아야 한다(primitive double 이라 통째로 바인딩하면 없을 때 실패한다).
+            SourceItem[] items = MAPPER.treeToValue(node.get("items"), SourceItem[].class);
+            if (items != null) {
+                // null 원소가 있으면 List.copyOf 가 던져 전체를 빈 목록으로 돌린다(SearchToolResult 로 바인딩하던 때와 같다).
+                found.addAll(List.copyOf(Arrays.asList(items)));
+            }
         } else if (node.isObject() && node.path("text").isString()) {
             collect(MAPPER.readTree(node.path("text").asString()), found, depth + 1);
         }

@@ -13,12 +13,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SearchPropertiesTest {
 
     @Test
-    @DisplayName("설정이 없으면 임시 임계값(FAQ 0.80, 질의회시 0.60)을 쓴다")
+    @DisplayName("설정이 없으면 기본 임계값(FAQ 0.80, 질의회시 0.60, search_cases 0.70)을 쓴다")
     void usesDefaults() {
         SearchProperties properties = bind(Map.of());
 
         assertThat(properties.faqSimilarityThreshold()).isEqualTo(0.80);
         assertThat(properties.caseSimilarityThreshold()).isEqualTo(0.60);
+        assertThat(properties.counselCaseSimilarityThreshold()).isEqualTo(0.70);
     }
 
     @Test
@@ -28,11 +29,14 @@ class SearchPropertiesTest {
                 "search.faq-similarity-threshold",
                 "0.7",
                 "search.case-similarity-threshold",
-                "0.5"
+                "0.5",
+                "search.counsel-case-similarity-threshold",
+                "0.65"
         ));
 
         assertThat(properties.faqSimilarityThreshold()).isEqualTo(0.7);
         assertThat(properties.caseSimilarityThreshold()).isEqualTo(0.5);
+        assertThat(properties.counselCaseSimilarityThreshold()).isEqualTo(0.65);
     }
 
     @Test
@@ -44,6 +48,22 @@ class SearchPropertiesTest {
                 .hasStackTraceContaining("search.case-similarity-threshold");
         assertThatThrownBy(() -> bind(Map.of("search.faq-similarity-threshold", "NaN")))
                 .hasStackTraceContaining("search.faq-similarity-threshold");
+        assertThatThrownBy(() -> bind(Map.of("search.counsel-case-similarity-threshold", "1.1")))
+                .hasStackTraceContaining("search.counsel-case-similarity-threshold");
+        assertThatThrownBy(() -> bind(Map.of("search.counsel-case-similarity-threshold", "-0.1")))
+                .hasStackTraceContaining("search.counsel-case-similarity-threshold");
+        assertThatThrownBy(() -> bind(Map.of("search.counsel-case-similarity-threshold", "NaN")))
+                .hasStackTraceContaining("search.counsel-case-similarity-threshold");
+    }
+
+    @Test
+    @DisplayName("0 과 1 은 경계로서 허용한다")
+    void acceptsBoundaryValues() {
+        SearchProperties low = bind(Map.of("search.counsel-case-similarity-threshold", "0"));
+        SearchProperties high = bind(Map.of("search.counsel-case-similarity-threshold", "1"));
+
+        assertThat(low.counselCaseSimilarityThreshold()).isEqualTo(0.0);
+        assertThat(high.counselCaseSimilarityThreshold()).isEqualTo(1.0);
     }
 
     private static SearchProperties bind(Map<String, String> values) {
