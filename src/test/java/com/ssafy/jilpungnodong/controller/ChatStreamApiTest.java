@@ -613,6 +613,13 @@ class ChatStreamApiTest {
             assertThat(done.get("sources").get(0)).isEqualTo(json.readTree("""
                     {"type":"FAQ","id":5,"title":"연차 사용","docNo":null,"answeredAt":null}"""));
             verifyNoInteractions(mcpChat);
+
+            // FAQ 답변도 지표는 한 번 SUCCESS 로 끝나고, 모델을 부르지 않았어도 응답 종류는 FAQ 이다.
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS, events);
+            assertThat(result.responseType()).isEqualTo(MetricsResponseType.FAQ);
+            assertThat(result.llmCallCount()).isZero();
+            assertThat(result.inputTokens()).isNull();
+            assertThat(result.outputTokens()).isNull();
         }
 
         @ParameterizedTest
@@ -631,6 +638,9 @@ class ChatStreamApiTest {
             assertThat(json.readTree(events.get(2).data()).get("responseType").asString()).isEqualTo("LLM");
             verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
             verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any());
+            // 목 스트림은 모델 호출을 기록하지 않아 응답 종류가 비어 있다. FAQ 로 남지 않는 것만 확인한다.
+            assertThat(verifySingleFinish(MetricsStatus.SUCCESS, events).responseType())
+                    .isNotEqualTo(MetricsResponseType.FAQ);
         }
     }
 

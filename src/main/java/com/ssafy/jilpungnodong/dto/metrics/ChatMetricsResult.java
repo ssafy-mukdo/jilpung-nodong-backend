@@ -7,6 +7,7 @@ import java.time.Instant;
 
 /**
  * 요청이 끝났을 때 chat_metrics 행에 채울 값. FAQ 유사도, 검증 결과, 임베딩 토큰은 아직 채우는 쪽이 없어 null 이다.
+ * FAQ 판정에 쓴 모델 호출과 토큰도 아직 세지 않는다.
  * 토큰 수는 모든 모델 호출이 사용량을 보고했을 때만 값이 있다.
  * createdAt 은 요청을 접수한 시각이다. 시작 기록이 없어 끝난 행을 새로 넣을 때 created_at 으로 쓴다.
  */
@@ -36,9 +37,35 @@ public record ChatMetricsResult(
             long latencyMs,
             Instant createdAt
     ) {
+        MetricsResponseType responseType = usage.callCount() > 0 ? MetricsResponseType.LLM : null;
+        return of(status, responseType, usage, modelUsage, latencyMs, createdAt);
+    }
+
+    /**
+     * FAQ 답변으로 응답한 요청의 결과로 만든다. 응답 종류는 모델 호출 여부와 상관없이 FAQ 이다.
+     * FAQ 유사도와 판정 결과는 아직 채우지 않는다.
+     */
+    public static ChatMetricsResult ofFaq(
+            MetricsStatus status,
+            LlmUsageSummary usage,
+            String modelUsage,
+            long latencyMs,
+            Instant createdAt
+    ) {
+        return of(status, MetricsResponseType.FAQ, usage, modelUsage, latencyMs, createdAt);
+    }
+
+    private static ChatMetricsResult of(
+            MetricsStatus status,
+            MetricsResponseType responseType,
+            LlmUsageSummary usage,
+            String modelUsage,
+            long latencyMs,
+            Instant createdAt
+    ) {
         return new ChatMetricsResult(
                 status,
-                usage.callCount() > 0 ? MetricsResponseType.LLM : null,
+                responseType,
                 null,
                 null,
                 usage.callCount(),

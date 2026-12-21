@@ -119,7 +119,8 @@ public class ChatStreamService {
 
         ChatMessageResponse question = chatMessageService.createUserMessage(memberId, roomId, request);
         UUID requestId = UUID.randomUUID();
-        MetricsRecorder metrics = new MetricsRecorder(requestId, question.messageId(), startedNanos, acceptedAt);
+        MetricsRecorder metrics = new MetricsRecorder(
+                requestId, question.messageId(), startedNanos, acceptedAt, faq != null);
         chatMetricsService.start(requestId, question.messageId(), acceptedAt);
 
         AssistantStream assistant = null;
@@ -185,7 +186,8 @@ public class ChatStreamService {
 
     /**
      * 요청 하나의 지표를 끝난 결과로 남긴다. 어느 경로로 불려도 요청당 한 번만 기록하고(두 번째부터는 무시), 기록 중의 어떤
-     * 실패도 밖으로 던지지 않는다. 지연 시간은 open() 에 들어온 때부터 기록 직전까지다. 기록 시점에 시작만 하고 끝나지 않은
+     * 실패도 밖으로 던지지 않는다. FAQ 답변으로 응답한 요청은 응답 종류를 FAQ 로 남긴다.
+     * 지연 시간은 open() 에 들어온 때부터 기록 직전까지다(FAQ 판정 시간을 포함한다). 기록 시점에 시작만 하고 끝나지 않은
      * 모델 호출은 사용량 없이 호출 수에만 잡힌다.
      */
     private final class MetricsRecorder {
@@ -194,13 +196,17 @@ public class ChatStreamService {
         private final long userMessageId;
         private final long startedNanos;
         private final Instant acceptedAt;
+        private final boolean faqAnswer;
         private final AtomicBoolean recorded = new AtomicBoolean();
 
-        MetricsRecorder(UUID requestId, long userMessageId, long startedNanos, Instant acceptedAt) {
+        MetricsRecorder(
+                UUID requestId, long userMessageId, long startedNanos, Instant acceptedAt, boolean faqAnswer
+        ) {
             this.requestId = requestId;
             this.userMessageId = userMessageId;
             this.startedNanos = startedNanos;
             this.acceptedAt = acceptedAt;
+            this.faqAnswer = faqAnswer;
         }
 
         void record(MetricsStatus status, LlmUsageLedger usage) {
@@ -211,8 +217,10 @@ public class ChatStreamService {
             try {
                 long latencyMs = Duration.ofNanos(System.nanoTime() - startedNanos).toMillis();
                 LlmUsageSummary summary = LlmUsageSummary.of(usage.snapshot());
-                ChatMetricsResult result =
-                        ChatMetricsResult.ofLlm(status, summary, modelUsageJson(summary), latencyMs, acceptedAt);
+                String modelUsage = modelUsageJson(summary);
+                ChatMetricsResult result = faqAnswer
+                        ? ChatMetricsResult.ofFaq(status, summary, modelUsage, latencyMs, acceptedAt)
+                        : ChatMetricsResult.ofLlm(status, summary, modelUsage, latencyMs, acceptedAt);
                 chatMetricsService.finish(requestId, userMessageId, result);
             } catch (RuntimeException exception) {
                 log.warn("Recording chat metrics failed. requestId={}", requestId, exception);
