@@ -237,6 +237,7 @@ public class ChatStreamService {
      * 스트리밍 모델의 사용량은 보통 마지막 청크에서야 보고되므로 중간에 끊기면 그 호출의 토큰은 알 수 없고, 추정하지 않는다.
      * 지연 시간은 open() 에 들어온 때부터 기록 직전까지다(FAQ 판정 시간을 포함한다). 기록 시점에 시작만 하고 끝나지 않은
      * 모델 호출은 사용량 없이 호출 수에만 잡힌다.
+     * error 이벤트를 보내고 끝나는 경로만 보낸 ErrorCode 이름을 함께 남기고, 그 밖의 경로는 오류 코드를 null 로 둔다.
      */
     private final class MetricsRecorder {
 
@@ -265,6 +266,11 @@ public class ChatStreamService {
         }
 
         void record(MetricsStatus status, LlmUsageLedger usage) {
+            record(status, usage, null);
+        }
+
+        /** errorCode 는 error 이벤트로 클라이언트에 보낸 ErrorCode 이름이다. 그 밖의 경로는 null 로 남긴다. */
+        void record(MetricsStatus status, LlmUsageLedger usage, String errorCode) {
             if (!recorded.compareAndSet(false, true)) {
                 return;
             }
@@ -276,7 +282,8 @@ public class ChatStreamService {
                 ChatMetricsResult result = faqAnswer
                         ? ChatMetricsResult.ofFaq(status, summary, modelUsage, latencyMs, acceptedAt)
                         : ChatMetricsResult.ofLlm(status, summary, modelUsage, latencyMs, acceptedAt);
-                chatMetricsService.finish(requestId, userMessageId, result.withRouting(routing, jevMetricsJson()));
+                chatMetricsService.finish(requestId, userMessageId,
+                        result.withRouting(routing, jevMetricsJson()).withErrorCode(errorCode));
             } catch (RuntimeException exception) {
                 log.warn("Recording chat metrics failed. requestId={}", requestId, exception);
             }
@@ -407,10 +414,11 @@ public class ChatStreamService {
             }
 
             log.warn("Chat stream failed. roomId={}, userMessageId={}", roomId, userMessageId, error);
-            metrics.record(MetricsStatus.FAILED, usage);
-            finish("error", isToolUnavailable(error)
+            ChatStreamError payload = isToolUnavailable(error)
                     ? ChatStreamError.toolUnavailable()
-                    : ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
+                    : ChatStreamError.of(ErrorCode.AI_UNAVAILABLE);
+            metrics.record(MetricsStatus.FAILED, usage, payload.errorCode());
+            finish("error", payload);
         }
 
         @Override
@@ -422,7 +430,7 @@ public class ChatStreamService {
             String text = answer.toString();
             if (text.isBlank()) {
                 log.warn("Chat stream ended without answer. roomId={}, userMessageId={}", roomId, userMessageId);
-                metrics.record(MetricsStatus.FAILED, usage);
+                metrics.record(MetricsStatus.FAILED, usage, ErrorCode.AI_UNAVAILABLE.name());
                 finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
                 return;
             }
@@ -444,7 +452,7 @@ public class ChatStreamService {
                     log.error("Saving chat answer failed. roomId={}, userMessageId={}",
                             roomId, userMessageId, exception);
                 }
-                metrics.record(MetricsStatus.FAILED, usage);
+                metrics.record(MetricsStatus.FAILED, usage, ErrorCode.INTERNAL_ERROR.name());
                 finish("error", ChatStreamError.of(ErrorCode.INTERNAL_ERROR));
                 return;
             }

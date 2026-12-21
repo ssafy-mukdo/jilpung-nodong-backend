@@ -62,6 +62,8 @@ CREATE INDEX IF NOT EXISTS idx_chat_message_room_created
 -- embedding_tokens 는 FAQ 후보 검색의 임베딩 토큰이다. 요청이 실패하거나 취소돼도 그때까지 알게 된 값은 남는다.
 -- jev_metrics 는 {"calls": 판정 호출 수, "totalTokens": 판정 토큰 합} 모양이다.
 -- 호출 하나라도 사용량이 없으면 totalTokens 는 null 이다.
+-- error_code 는 error 이벤트로 끝난 요청이 클라이언트에 보낸 ErrorCode 이름이다(예: TOOL_UNAVAILABLE, AI_UNAVAILABLE).
+-- 성공, 취소, 연결 최대 유지 시간 초과로 서버가 닫은 요청은 null 이다.
 CREATE TABLE IF NOT EXISTS chat_metrics (
     request_id UUID PRIMARY KEY,
     user_message_id BIGINT REFERENCES chat_message(message_id) ON DELETE SET NULL,
@@ -76,7 +78,8 @@ CREATE TABLE IF NOT EXISTS chat_metrics (
     model_usage JSONB,
     latency_ms BIGINT,
     status VARCHAR(16) NOT NULL CHECK (status IN ('RUNNING', 'SUCCESS', 'FAILED', 'CANCELLED')),
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    error_code VARCHAR(32)
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_metrics_created
