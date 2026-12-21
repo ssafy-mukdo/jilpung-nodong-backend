@@ -87,7 +87,7 @@ class ChatRoomApiTest {
         Member member = Member.create(email, "test-password-hash", "테스트회원");
         members.insert(member);
         memberId = member.getMemberId();
-        accessToken = tokenProvider.issue(memberId).accessToken();
+        accessToken = tokenProvider.issue(memberId, 0).accessToken();
     }
 
     @AfterEach

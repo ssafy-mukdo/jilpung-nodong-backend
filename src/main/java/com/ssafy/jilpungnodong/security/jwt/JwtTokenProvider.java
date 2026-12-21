@@ -15,11 +15,14 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class JwtTokenProvider {
 
+    // 회원의 token_version을 기록하는 claim. 로그아웃으로 버전이 오르면 이전 토큰은 인증 단계에서 거절된다.
+    public static final String VERSION_CLAIM = "ver";
+
     private final JwtEncoder jwtEncoder;
     private final JwtProperties properties;
     private final Clock clock;
 
-    public TokenResponse issue(Long memberId) {
+    public TokenResponse issue(Long memberId, int tokenVersion) {
         Instant now = clock.instant();
 
         JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -29,6 +32,7 @@ public class JwtTokenProvider {
                 .notBefore(now)
                 .expiresAt(now.plus(properties.accessTokenTtl()))
                 .id(UUID.randomUUID().toString())
+                .claim(VERSION_CLAIM, tokenVersion)
                 .build();
 
         JwsHeader header = JwsHeader

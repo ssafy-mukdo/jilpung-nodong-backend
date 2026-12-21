@@ -328,7 +328,7 @@ class ChatStreamServerTest {
 
     private String token() {
         when(members.findById(MEMBER_ID)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
-        return jwt.issue(MEMBER_ID).accessToken();
+        return jwt.issue(MEMBER_ID, 0).accessToken();
     }
 
     private void stubQuestion() {

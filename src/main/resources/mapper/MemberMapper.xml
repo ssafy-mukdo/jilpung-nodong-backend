@@ -2,11 +2,11 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ssafy.jilpungnodong.mapper.MemberMapper">
     <select id="findByEmail" resultType="com.ssafy.jilpungnodong.entity.Member">
-        SELECT member_id, email, nickname, password, member_role, created_at, updated_at
+        SELECT member_id, email, nickname, password, member_role, token_version, created_at, updated_at
         FROM member WHERE email = #{email}
     </select>
     <select id="findById" resultType="com.ssafy.jilpungnodong.entity.Member">
-        SELECT member_id, email, nickname, password, member_role, created_at, updated_at
+        SELECT member_id, email, nickname, password, member_role, token_version, created_at, updated_at
         FROM member WHERE member_id = #{memberId}
     </select>
     <insert id="insert" useGeneratedKeys="true" keyProperty="memberId" keyColumn="member_id">
@@ -16,6 +16,11 @@
     <update id="updateNickname">
         UPDATE member
         SET nickname = #{nickname}, updated_at = CURRENT_TIMESTAMP
+        WHERE member_id = #{memberId}
+    </update>
+    <update id="incrementTokenVersion">
+        UPDATE member
+        SET token_version = token_version + 1
         WHERE member_id = #{memberId}
     </update>
     <delete id="deleteById">

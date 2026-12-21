@@ -90,8 +90,8 @@ class AdminMetricsApiTest {
                 "INSERT INTO chat_message (room_id, message_role, content) VALUES (?, 'USER', '비밀-질문-본문') "
                         + "RETURNING message_id",
                 Long.class, roomId);
-        adminToken = provider.issue(adminId).accessToken();
-        userToken = provider.issue(userId).accessToken();
+        adminToken = provider.issue(adminId, 0).accessToken();
+        userToken = provider.issue(userId, 0).accessToken();
     }
 
     @AfterEach

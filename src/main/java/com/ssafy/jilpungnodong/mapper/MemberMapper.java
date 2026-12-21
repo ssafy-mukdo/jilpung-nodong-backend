@@ -17,4 +17,6 @@ public interface MemberMapper {
     int deleteById(@Param("memberId") Long memberId);
 
     int updateNickname(@Param("memberId") Long memberId, @Param("nickname") String nickname);
+
+    int incrementTokenVersion(@Param("memberId") Long memberId);
 }

@@ -581,7 +581,7 @@ class ChatStreamApiTest {
 
     private String bearer() {
         when(members.findById(MEMBER_ID)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
-        return "Bearer " + jwt.issue(MEMBER_ID).accessToken();
+        return "Bearer " + jwt.issue(MEMBER_ID, 0).accessToken();
     }
 
     @Nested

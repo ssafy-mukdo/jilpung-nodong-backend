@@ -70,7 +70,7 @@ public class AuthService {
         String rawToken = newRefreshToken();
         refreshTokenMapper.upsert(createRefreshToken(member.getMemberId(), rawToken));
 
-        return new IssuedTokens(tokenProvider.issue(member.getMemberId()), rawToken);
+        return new IssuedTokens(tokenProvider.issue(member.getMemberId(), member.getTokenVersion()), rawToken);
     }
 
     @Transactional
@@ -80,8 +80,13 @@ public class AuthService {
         String oldHash = hash(rawToken);
         RefreshToken previous = refreshTokenMapper.findByHash(oldHash);
 
-        if (previous == null || !previous.getExpiresAt().isAfter(clock.instant())
-                || memberMapper.findById(previous.getMemberId()) == null) {
+        if (previous == null || !previous.getExpiresAt().isAfter(clock.instant())) {
+            throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
+        }
+
+        Member member = memberMapper.findById(previous.getMemberId());
+
+        if (member == null) {
             throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
 
@@ -92,14 +97,25 @@ public class AuthService {
             throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
 
-        return new IssuedTokens(tokenProvider.issue(previous.getMemberId()), nextRawToken);
+        return new IssuedTokens(tokenProvider.issue(member.getMemberId(), member.getTokenVersion()), nextRawToken);
     }
 
     @Transactional
     public void logout(String rawToken) {
-        if (rawToken != null && rawToken.matches("[A-Za-z0-9_-]{43}")) {
-            refreshTokenMapper.deleteByHash(hash(rawToken));
+        if (rawToken == null || !rawToken.matches("[A-Za-z0-9_-]{43}")) {
+            return;
         }
+
+        String tokenHash = hash(rawToken);
+        RefreshToken token = refreshTokenMapper.findByHash(tokenHash);
+
+        if (token == null) {
+            return;
+        }
+
+        // 만료된 Refresh Token이라도 소유 회원이 확인되므로, 이전에 발급된 Access Token을 모두 무효화한다.
+        memberMapper.incrementTokenVersion(token.getMemberId());
+        refreshTokenMapper.deleteByHash(tokenHash);
     }
 
     private RefreshToken createRefreshToken(Long memberId, String rawToken) {

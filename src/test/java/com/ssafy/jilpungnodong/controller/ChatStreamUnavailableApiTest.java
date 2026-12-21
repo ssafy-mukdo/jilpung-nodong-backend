@@ -55,7 +55,7 @@ class ChatStreamUnavailableApiTest {
         when(members.findById(7L)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
 
         mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", 1L)
-                        .header("Authorization", "Bearer " + jwt.issue(7L).accessToken())
+                        .header("Authorization", "Bearer " + jwt.issue(7L, 0).accessToken())
                         .accept(MediaType.TEXT_EVENT_STREAM)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"연차 수당은 어떻게 계산하나요?\"}"))
@@ -77,7 +77,7 @@ class ChatStreamUnavailableApiTest {
         doThrow(new BusinessException(error)).when(chatMessages).validateRoomAccess(7L, 1L);
 
         mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", 1L)
-                        .header("Authorization", "Bearer " + jwt.issue(7L).accessToken())
+                        .header("Authorization", "Bearer " + jwt.issue(7L, 0).accessToken())
                         .accept(MediaType.TEXT_EVENT_STREAM)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"질문\"}"))
@@ -95,7 +95,7 @@ class ChatStreamUnavailableApiTest {
         when(members.findById(7L)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
 
         mvc.perform(post("/api/v1/chat-rooms/{roomId}/messages", 1L)
-                        .header("Authorization", "Bearer " + jwt.issue(7L).accessToken())
+                        .header("Authorization", "Bearer " + jwt.issue(7L, 0).accessToken())
                         .accept(MediaType.TEXT_EVENT_STREAM)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"  \"}"))

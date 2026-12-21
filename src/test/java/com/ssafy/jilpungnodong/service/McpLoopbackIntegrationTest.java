@@ -233,7 +233,7 @@ class McpLoopbackIntegrationTest {
     @DisplayName("유효한 사용자 JWT 가 있어도 내부 토큰이 없으면 /mcp 는 401 이다")
     void userJwtWithoutInternalTokenIsRejected() throws Exception {
         when(members.findById(7L)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
-        String bearer = "Bearer " + jwt.issue(7L).accessToken();
+        String bearer = "Bearer " + jwt.issue(7L, 0).accessToken();
 
         // 이 JWT 가 JWT 체인에서는 유효하다는 것을 먼저 확인한다(401 이 아니면 인증된 것). 아니면 아래 401 은 의미가 없다.
         HttpResponse<String> api = http.send(

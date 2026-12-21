@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -44,7 +45,7 @@ class AuthServiceTest {
     void loginStoresOnlyHash() {
         Member member = member();
         when(members.findByEmail("user@example.com")).thenReturn(member);
-        when(jwt.issue(1L)).thenReturn(new TokenResponse("jwt", "Bearer", 86400));
+        when(jwt.issue(1L, 0)).thenReturn(new TokenResponse("jwt", "Bearer", 86400));
         IssuedTokens result = service.login(new LoginRequest("USER@example.com", "password123"));
         ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
         verify(tokens).upsert(captor.capture());
@@ -52,6 +53,18 @@ class AuthServiceTest {
         assertThat(captor.getValue().getExpiresAt()).isEqualTo(now.plus(Duration.ofDays(7)));
         assertThat(result.refreshToken()).hasSize(43);
         assertThat(result.toString()).isEqualTo("IssuedTokens[REDACTED]");
+    }
+
+    @Test
+    @DisplayName("로그인은 회원의 현재 토큰 버전으로 Access Token을 발급한다")
+    void loginIssuesWithMemberTokenVersion() {
+        Member member = member();
+        ReflectionTestUtils.setField(member, "tokenVersion", 3);
+        when(members.findByEmail("user@example.com")).thenReturn(member);
+        when(jwt.issue(1L, 3)).thenReturn(new TokenResponse("versioned-jwt", "Bearer", 86400));
+        IssuedTokens result = service.login(new LoginRequest("user@example.com", "password123"));
+        assertThat(result.response().accessToken()).isEqualTo("versioned-jwt");
+        verify(jwt).issue(1L, 3);
     }
 
     @Test
@@ -91,20 +104,69 @@ class AuthServiceTest {
         when(tokens.findByHash(anyString())).thenReturn(previous());
         when(members.findById(1L)).thenReturn(member());
         when(tokens.rotate(anyString(), any())).thenReturn(1);
-        when(jwt.issue(1L)).thenReturn(new TokenResponse("new-jwt", "Bearer", 86400));
+        when(jwt.issue(1L, 0)).thenReturn(new TokenResponse("new-jwt", "Bearer", 86400));
         IssuedTokens result = service.refresh("a".repeat(43));
         assertThat(result.response().accessToken()).isEqualTo("new-jwt");
         assertThat(result.refreshToken()).isNotEqualTo("a".repeat(43));
     }
 
     @Test
-    @DisplayName("로그아웃은 토큰이 없어도 성공하고 유효한 형식이면 해시로 삭제한다")
+    @DisplayName("재발급은 회원의 현재 토큰 버전으로 Access Token을 발급한다")
+    void refreshIssuesWithMemberTokenVersion() {
+        Member member = member();
+        ReflectionTestUtils.setField(member, "tokenVersion", 5);
+        when(tokens.findByHash(anyString())).thenReturn(previous());
+        when(members.findById(1L)).thenReturn(member);
+        when(tokens.rotate(anyString(), any())).thenReturn(1);
+        when(jwt.issue(1L, 5)).thenReturn(new TokenResponse("versioned-jwt", "Bearer", 86400));
+        IssuedTokens result = service.refresh("a".repeat(43));
+        assertThat(result.response().accessToken()).isEqualTo("versioned-jwt");
+        verify(jwt).issue(1L, 5);
+    }
+
+    @Test
+    @DisplayName("재발급 대상 회원이 없으면 교체하지 않는다")
+    void refreshRejectsMissingMember() {
+        when(tokens.findByHash(anyString())).thenReturn(previous());
+        when(members.findById(1L)).thenReturn(null);
+        assertCode(() -> service.refresh("a".repeat(43)), ErrorCode.INVALID_REFRESH_TOKEN);
+        verify(tokens, never()).rotate(anyString(), any());
+        verifyNoInteractions(jwt);
+    }
+
+    @Test
+    @DisplayName("로그아웃은 토큰 소유 회원의 토큰 버전을 올리고 해시로 토큰을 삭제한다")
+    void logoutIncrementsOwnerTokenVersionAndDeletesToken() {
+        when(tokens.findByHash(anyString())).thenReturn(RefreshToken.create(9L, "test-hash", now.plusSeconds(60)));
+        service.logout("a".repeat(43));
+        verify(members).incrementTokenVersion(9L);
+        verify(tokens).deleteByHash(argThat(hash -> hash.length() == 64));
+        InOrder order = inOrder(tokens, members);
+        order.verify(tokens).findByHash(anyString());
+        order.verify(members).incrementTokenVersion(9L);
+        order.verify(tokens).deleteByHash(anyString());
+    }
+
+    @Test
+    @DisplayName("만료된 Refresh Token이어도 행이 있으면 로그아웃은 토큰 버전을 올린다")
+    void logoutIncrementsTokenVersionForExpiredToken() {
+        when(tokens.findByHash(anyString())).thenReturn(RefreshToken.create(9L, "test-hash", now.minusSeconds(60)));
+        service.logout("a".repeat(43));
+        verify(members).incrementTokenVersion(9L);
+        verify(tokens).deleteByHash(anyString());
+    }
+
+    @Test
+    @DisplayName("로그아웃은 쿠키가 없거나 형식이 틀리거나 토큰이 없으면 조용히 끝나고 토큰 버전을 올리지 않는다")
     void logoutIsIdempotent() {
         service.logout(null);
         service.logout("invalid");
-        verifyNoInteractions(tokens);
+        verifyNoInteractions(tokens, members);
+        when(tokens.findByHash(anyString())).thenReturn(null);
         service.logout("a".repeat(43));
-        verify(tokens).deleteByHash(argThat(hash -> hash.length() == 64));
+        verify(tokens).findByHash(argThat(hash -> hash.length() == 64));
+        verify(tokens, never()).deleteByHash(anyString());
+        verifyNoInteractions(members);
     }
 
     private Member member() {
