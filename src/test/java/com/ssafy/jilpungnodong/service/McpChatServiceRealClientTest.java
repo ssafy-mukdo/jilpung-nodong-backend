@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
+import com.ssafy.jilpungnodong.dto.metrics.LlmCallUsage;
 
 import java.util.List;
 
@@ -9,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -59,5 +62,28 @@ class McpChatServiceRealClientTest {
         assertThat(options.getToolCallbacks().get(0).getToolDefinition().name()).isEqualTo("search_cases");
         assertThat(options.getToolContext()).containsEntry("roomId", 101L).containsEntry("memberId", 7L);
         assertThat(prompt.getValue().getUserMessage().getText()).isEqualTo("연차 수당은 어떻게 받나요?");
+    }
+
+    @Test
+    @DisplayName("실제 ChatClient 로 부르면 모델 호출 한 번의 모델 이름과 사용량이 반환된 기록부에 쌓인다")
+    void realChatClientFillsUsageLedger() {
+        ChatModel chatModel = mock(ChatModel.class);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        ChatResponseMetadata metadata = ChatResponseMetadata.builder()
+                .model("gpt-test")
+                .usage(new DefaultUsage(11, 3, 14))
+                .build();
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("안녕하세요"))), metadata))
+        );
+        ToolCallbackProvider mcpTools = () -> new ToolCallback[0];
+
+        McpChatService assistant = new McpChatService(ChatClient.create(chatModel), mcpTools);
+
+        AssistantStream result = assistant.stream(101L, 7L, "연차 수당은 어떻게 받나요?");
+
+        assertThat(result.usage().snapshot()).isEmpty();
+        assertThat(result.content().collectList().block()).containsExactly("안녕하세요");
+        assertThat(result.usage().snapshot()).containsExactly(new LlmCallUsage("gpt-test", 11, 3));
     }
 }

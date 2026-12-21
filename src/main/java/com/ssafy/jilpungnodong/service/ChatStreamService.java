@@ -10,15 +10,22 @@ import com.ssafy.jilpungnodong.dto.chat.ChatStreamMeta;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
+import com.ssafy.jilpungnodong.dto.metrics.ChatMetricsResult;
+import com.ssafy.jilpungnodong.dto.metrics.LlmUsageSummary;
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
+import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +47,9 @@ import tools.jackson.databind.ObjectMapper;
  * 질문은 접수 시 저장하며 답변이 실패해도 남긴다. 답변은 스트림이 끝난 뒤 한 번에 저장하고, 저장이 커밋된 뒤에만 done 을
  * 보낸다. 스트림 전체를 트랜잭션으로 감싸지 않는다(각 저장은 ChatMessageService 가 자체 트랜잭션으로 한다).
  * 연결이 끊기거나 시간이 지나 끝난 스트림의 부분 답변은 저장하지 않는다.
+ *
+ * 질문을 저장한 뒤부터는 요청마다 chat_metrics 에 지표를 남긴다. 접수할 때 RUNNING 행을 넣고, 요청이 끝나는 경로마다 정확히
+ * 한 번 결과(SUCCESS, FAILED, CANCELLED)로 갱신한다. 지표 기록은 실패해도 채팅 응답에 영향을 주지 않는다.
  */
 @Slf4j
 @Service
@@ -49,6 +59,7 @@ public class ChatStreamService {
     static final String RESPONSE_TYPE_LLM = "LLM";
 
     private final ChatMessageService chatMessageService;
+    private final ChatMetricsService chatMetricsService;
     private final ObjectProvider<McpChatService> mcpChatServiceProvider;
     private final FaqService faqService;
     private final FaqAnswerDecisionService faqAnswerDecisionService;
@@ -63,6 +74,7 @@ public class ChatStreamService {
      */
     public ChatStreamService(
             ChatMessageService chatMessageService,
+            ChatMetricsService chatMetricsService,
             ObjectProvider<McpChatService> mcpChatServiceProvider,
             FaqService faqService,
             FaqAnswerDecisionService faqAnswerDecisionService,
@@ -72,6 +84,7 @@ public class ChatStreamService {
             @Value("${app.chat.stream-max-duration:10m}") Duration maxDuration
     ) {
         this.chatMessageService = chatMessageService;
+        this.chatMetricsService = chatMetricsService;
         this.mcpChatServiceProvider = mcpChatServiceProvider;
         this.faqService = faqService;
         this.faqAnswerDecisionService = faqAnswerDecisionService;
@@ -81,7 +94,20 @@ public class ChatStreamService {
         this.maxDuration = maxDuration;
     }
 
+    /**
+     * 질문을 저장하고 답변 스트림을 연다. 스트림이 시작되기 전의 오류는 예외로 던져 JSON 오류 응답이 된다.
+     * 입력 검증, 방 접근 권한 확인, FAQ 판정(optimized 모드일 때만), AI 사용 가능 여부 확인, 질문 저장 순서이므로 그 앞에서
+     * 막힌 요청은 질문을 저장하지 않는다. FAQ 가 채택되면 모델을 부르지 않고 FAQ 답변을 같은 스트림으로 보낸다.
+     * 스트림을 만드는 중의 예외는 감싸지 않는다(질문은 이미 저장된 뒤이다).
+     *
+     * 지표는 질문 저장 뒤부터 남긴다. 그 앞에서 막힌 요청과 질문 저장에 실패한 요청은 행을 만들지 않는다. 접수 뒤 스트림이
+     * 열리기 전에 예외가 나면 FAILED 로 남기고 예외는 그대로 던진다(500 응답은 그대로이다).
+     * 지표의 요청 식별자는 meta 이벤트의 requestId 와 같다.
+     */
     public SseEmitter open(Long memberId, long roomId, CreateChatMessageRequest request) {
+        long startedNanos = System.nanoTime();
+        // PostgreSQL timestamptz 는 마이크로초 정밀도라 미리 맞춰 두면 저장한 값과 읽은 값이 같다.
+        Instant acceptedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         validate(roomId, request);
         chatMessageService.validateRoomAccess(memberId, roomId);
 
@@ -92,16 +118,34 @@ public class ChatStreamService {
         }
 
         ChatMessageResponse question = chatMessageService.createUserMessage(memberId, roomId, request);
-        AssistantStream assistant = faq == null
-                ? mcpChatService.stream(roomId, memberId, request.content()) : faqStream(faq);
-        String responseType = faq == null ? RESPONSE_TYPE_LLM : SourceItem.TYPE_FAQ;
+        UUID requestId = UUID.randomUUID();
+        MetricsRecorder metrics = new MetricsRecorder(
+                requestId, question.messageId(), startedNanos, acceptedAt, faq != null);
+        chatMetricsService.start(requestId, question.messageId(), acceptedAt);
 
-        SseEmitter emitter = new SseEmitter(maxDuration.toMillis());
-        ChatStreamMeta meta = new ChatStreamMeta(UUID.randomUUID().toString(), roomId, question.messageId());
-        StreamSession session = new StreamSession(
-                emitter, assistant.sources(), memberId, roomId, question.messageId(), responseType);
-        session.start(assistant.content(), meta);
-        return emitter;
+        AssistantStream assistant = null;
+        try {
+            assistant = faq == null
+                    ? mcpChatService.stream(roomId, memberId, request.content()) : faqStream(faq);
+            String responseType = faq == null ? RESPONSE_TYPE_LLM : SourceItem.TYPE_FAQ;
+
+            SseEmitter emitter = new SseEmitter(maxDuration.toMillis());
+            ChatStreamMeta meta = new ChatStreamMeta(requestId.toString(), roomId, question.messageId());
+            StreamSession session = new StreamSession(
+                    emitter,
+                    assistant,
+                    metrics,
+                    memberId,
+                    roomId,
+                    question.messageId(),
+                    responseType
+            );
+            session.start(assistant.content(), meta);
+            return emitter;
+        } catch (RuntimeException exception) {
+            metrics.record(MetricsStatus.FAILED, assistant != null ? assistant.usage() : new LlmUsageLedger());
+            throw exception;
+        }
     }
 
     private FaqMatch findAcceptedFaq(String question) {
@@ -141,16 +185,75 @@ public class ChatStreamService {
     }
 
     /**
+     * 요청 하나의 지표를 끝난 결과로 남긴다. 어느 경로로 불려도 요청당 한 번만 기록하고(두 번째부터는 무시), 기록 중의 어떤
+     * 실패도 밖으로 던지지 않는다. FAQ 답변으로 응답한 요청은 응답 종류를 FAQ 로 남긴다.
+     * 지연 시간은 open() 에 들어온 때부터 기록 직전까지다(FAQ 판정 시간을 포함한다). 기록 시점에 시작만 하고 끝나지 않은
+     * 모델 호출은 사용량 없이 호출 수에만 잡힌다.
+     */
+    private final class MetricsRecorder {
+
+        private final UUID requestId;
+        private final long userMessageId;
+        private final long startedNanos;
+        private final Instant acceptedAt;
+        private final boolean faqAnswer;
+        private final AtomicBoolean recorded = new AtomicBoolean();
+
+        MetricsRecorder(
+                UUID requestId, long userMessageId, long startedNanos, Instant acceptedAt, boolean faqAnswer
+        ) {
+            this.requestId = requestId;
+            this.userMessageId = userMessageId;
+            this.startedNanos = startedNanos;
+            this.acceptedAt = acceptedAt;
+            this.faqAnswer = faqAnswer;
+        }
+
+        void record(MetricsStatus status, LlmUsageLedger usage) {
+            if (!recorded.compareAndSet(false, true)) {
+                return;
+            }
+
+            try {
+                long latencyMs = Duration.ofNanos(System.nanoTime() - startedNanos).toMillis();
+                LlmUsageSummary summary = LlmUsageSummary.of(usage.snapshot());
+                String modelUsage = modelUsageJson(summary);
+                ChatMetricsResult result = faqAnswer
+                        ? ChatMetricsResult.ofFaq(status, summary, modelUsage, latencyMs, acceptedAt)
+                        : ChatMetricsResult.ofLlm(status, summary, modelUsage, latencyMs, acceptedAt);
+                chatMetricsService.finish(requestId, userMessageId, result);
+            } catch (RuntimeException exception) {
+                log.warn("Recording chat metrics failed. requestId={}", requestId, exception);
+            }
+        }
+
+        private String modelUsageJson(LlmUsageSummary summary) {
+            try {
+                return objectMapper.writeValueAsString(Map.of("calls", summary.calls()));
+            } catch (RuntimeException exception) {
+                log.warn("Serializing model usage failed. requestId={}", requestId, exception);
+                return null;
+            }
+        }
+    }
+
+    /**
      * 요청 하나의 스트림 상태를 들고 있는 구독자. 답변 조각은 publishOn 워커 한 곳에서 순서대로 들어온다.
      *
      * 상태는 STREAMING, SAVING, TERMINATED 순으로만 간다. 정상 종료(onComplete)는 STREAMING 에서 SAVING 으로
      * 넘어가야 저장하고, 연결 끊김이나 타임아웃은 STREAMING 에서 TERMINATED 로 넘어가며 구독을 취소한다. 저장 중에는
      * 끊김이 와도 취소하지 않는다(워커가 인터럽트되면 저장이 깨진다). 종료 이벤트는 상태를 넘긴 쪽만 한 번 보낸다.
+     *
+     * 지표도 그 상태를 넘긴 쪽이 기록한다. 정상 종료는 답변 저장이 커밋된 뒤 SUCCESS 로(저장 중 연결이 끊겨도 답변은
+     * 저장됐으므로 SUCCESS), 오류와 유휴 타임아웃과 빈 답변과 저장 실패는 FAILED 로, 연결 끊김은 CANCELLED 로,
+     * emitter 최대 시간 초과는 FAILED 로 남긴다. 기록은 종료 이벤트를 보내기 전에 끝낸다.
      */
     private final class StreamSession extends BaseSubscriber<String> {
 
         private final SseEmitter emitter;
         private final SourceCollector sources;
+        private final LlmUsageLedger usage;
+        private final MetricsRecorder metrics;
         private final Long memberId;
         private final long roomId;
         private final long userMessageId;
@@ -159,11 +262,18 @@ public class ChatStreamService {
         private final StringBuilder answer = new StringBuilder();
 
         StreamSession(
-                SseEmitter emitter, SourceCollector sources, Long memberId,
-                long roomId, long userMessageId, String responseType
+                SseEmitter emitter,
+                AssistantStream assistant,
+                MetricsRecorder metrics,
+                Long memberId,
+                long roomId,
+                long userMessageId,
+                String responseType
         ) {
             this.emitter = emitter;
-            this.sources = sources;
+            this.sources = assistant.sources();
+            this.usage = assistant.usage();
+            this.metrics = metrics;
             this.memberId = memberId;
             this.roomId = roomId;
             this.userMessageId = userMessageId;
@@ -176,12 +286,12 @@ public class ChatStreamService {
          */
         void start(Flux<String> content, ChatStreamMeta meta) {
             emitter.onTimeout(this::onEmitterTimeout);
-            emitter.onCompletion(this::abandon);
-            emitter.onError(error -> abandon());
+            emitter.onCompletion(() -> abandon(MetricsStatus.CANCELLED));
+            emitter.onError(error -> abandon(MetricsStatus.CANCELLED));
 
             if (!send("meta", meta)) {
                 // 컨버터 오류처럼 컨테이너 알림이 없는 실패에 대비해 직접 닫는다. IO 실패 뒤에 불려도 이미 끝난 응답이라 무해하다.
-                abandon();
+                abandon(MetricsStatus.CANCELLED);
                 complete();
                 return;
             }
@@ -201,7 +311,7 @@ public class ChatStreamService {
             answer.append(text);
             if (!send("delta", new ChatStreamDelta(text))) {
                 // 컨버터 오류처럼 컨테이너 알림이 없는 실패에 대비해 직접 닫는다. IO 실패 뒤에 불려도 이미 끝난 응답이라 무해하다.
-                abandon();
+                abandon(MetricsStatus.CANCELLED);
                 complete();
             }
         }
@@ -213,6 +323,7 @@ public class ChatStreamService {
             }
 
             log.warn("Chat stream failed. roomId={}, userMessageId={}", roomId, userMessageId, error);
+            metrics.record(MetricsStatus.FAILED, usage);
             finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
         }
 
@@ -225,6 +336,7 @@ public class ChatStreamService {
             String text = answer.toString();
             if (text.isBlank()) {
                 log.warn("Chat stream ended without answer. roomId={}, userMessageId={}", roomId, userMessageId);
+                metrics.record(MetricsStatus.FAILED, usage);
                 finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
                 return;
             }
@@ -246,23 +358,41 @@ public class ChatStreamService {
                     log.error("Saving chat answer failed. roomId={}, userMessageId={}",
                             roomId, userMessageId, exception);
                 }
+                metrics.record(MetricsStatus.FAILED, usage);
                 finish("error", ChatStreamError.of(ErrorCode.INTERNAL_ERROR));
                 return;
             }
 
+            // 답변 저장이 커밋된 뒤에 지표를 갱신하고 done 을 보낸다. 지표 기록이 실패해도 답변과 done 은 그대로이다.
+            metrics.record(MetricsStatus.SUCCESS, usage);
             finish("done", done);
         }
 
-        /** 연결이 끊겼거나 타임아웃이 난 스트림을 버린다. STREAMING 일 때만 구독을 취소하고 부분 답변은 저장하지 않는다. */
-        private void abandon() {
+        /**
+         * 연결이 끊겼거나 타임아웃이 난 스트림을 버린다. STREAMING 일 때만 구독을 취소하고 부분 답변은 저장하지 않는다.
+         * 지표는 구독을 취소한 뒤에 남긴다. 컨테이너 스레드에서 DB 를 기다리지 않도록 별도 스레드로 넘긴다.
+         */
+        private void abandon(MetricsStatus status) {
             if (state.compareAndSet(State.STREAMING, State.TERMINATED)) {
                 dispose();
+                recordAsync(status);
             }
         }
 
-        /** emitter 최대 시간이 지났다. 이벤트는 보내지 않고 연결만 닫는다(오류 이벤트는 유휴 타임아웃의 몫이다). */
+        private void recordAsync(MetricsStatus status) {
+            try {
+                Schedulers.boundedElastic().schedule(() -> metrics.record(status, usage));
+            } catch (RuntimeException exception) {
+                log.warn("Scheduling chat metrics failed. userMessageId={}", userMessageId, exception);
+            }
+        }
+
+        /**
+         * emitter 최대 시간이 지났다. 이벤트는 보내지 않고 연결만 닫는다(오류 이벤트는 유휴 타임아웃의 몫이다).
+         * 서버가 시간 제한으로 끊은 것이라 연결 끊김(CANCELLED)이 아니라 FAILED 로 남긴다.
+         */
         private void onEmitterTimeout() {
-            abandon();
+            abandon(MetricsStatus.FAILED);
             complete();
         }
 

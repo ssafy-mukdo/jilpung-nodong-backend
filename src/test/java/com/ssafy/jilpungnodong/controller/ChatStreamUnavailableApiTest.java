@@ -6,6 +6,7 @@ import com.ssafy.jilpungnodong.exception.ErrorCode;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
 import com.ssafy.jilpungnodong.service.ChatMessageService;
+import com.ssafy.jilpungnodong.service.ChatMetricsService;
 import com.ssafy.jilpungnodong.service.McpChatService;
 
 import org.junit.jupiter.api.DisplayName;
@@ -33,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * MCP 클라이언트를 끄면 McpChatService 빈이 없다. 이때 채팅 POST 는 질문을 저장하기 전에 503 AI_UNAVAILABLE JSON 으로
- * 끝나야 한다(스트림을 열지도, 질문 행을 남기지도 않는다).
+ * 끝나야 한다(스트림을 열지도, 질문 행이나 지표 행을 남기지도 않는다).
  */
 @SpringBootTest(properties = "spring.ai.mcp.client.enabled=false")
 @AutoConfigureMockMvc
@@ -45,6 +46,7 @@ class ChatStreamUnavailableApiTest {
 
     @MockitoBean MemberMapper members;
     @MockitoBean ChatMessageService chatMessages;
+    @MockitoBean ChatMetricsService metrics;
 
     @Test
     @DisplayName("McpChatService 빈이 없으면 503 AI_UNAVAILABLE JSON 이고 질문을 저장하지 않는다")
@@ -64,6 +66,7 @@ class ChatStreamUnavailableApiTest {
 
         verify(chatMessages).validateRoomAccess(7L, 1L);
         verifyNoMoreInteractions(chatMessages);
+        verifyNoInteractions(metrics);
     }
 
     @ParameterizedTest
@@ -83,6 +86,7 @@ class ChatStreamUnavailableApiTest {
 
         verify(chatMessages).validateRoomAccess(7L, 1L);
         verifyNoMoreInteractions(chatMessages);
+        verifyNoInteractions(metrics);
     }
 
     @Test
@@ -98,6 +102,6 @@ class ChatStreamUnavailableApiTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
 
-        verifyNoInteractions(chatMessages);
+        verifyNoInteractions(chatMessages, metrics);
     }
 }
