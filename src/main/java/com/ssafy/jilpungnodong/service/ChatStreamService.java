@@ -39,6 +39,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.concurrent.Queues;
 import tools.jackson.databind.JsonNode;
@@ -57,6 +58,11 @@ import tools.jackson.databind.ObjectMapper;
 @Slf4j
 @Service
 public class ChatStreamService {
+
+    /** 제목 작업 전용. 스레드 4개, 대기 100건까지만 받고 넘치면 거절한다. */
+    private static final Scheduler ROOM_TITLE_SCHEDULER =
+            Schedulers.newBoundedElastic(4, 100, "room-title", 60, true);
+
 
     static final int MAX_CONTENT_LENGTH = 2000;
     static final String RESPONSE_TYPE_LLM = "LLM";
@@ -177,12 +183,13 @@ public class ChatStreamService {
 
     /**
      * 방의 첫 질문이면 제목을 자동으로 붙이도록 백그라운드에 맡긴다. FAQ 경로와 LLM 경로 모두 여기서 한 번만 부른다.
-     * 첫 질문인지 확인하는 조회와 제목 모델 호출은 모두 boundedElastic 에서 하고, 요청 스레드는 예약만 한다.
-     * 예약이 실패해도 답변 스트림에는 영향을 주지 않는다(제목은 다음 기회에 다시 붙지 않을 뿐이다).
+     * 첫 질문인지 확인하는 조회와 제목 모델 호출은 제목 전용 스케줄러에서 하고, 요청 스레드는 예약만 한다.
+     * 답변 스트림이 쓰는 공용 boundedElastic 과 스레드를 나눠 쓰지 않으므로 제목 작업이 밀려도 답변은 늦어지지 않는다.
+     * 대기열이 차서 예약이 거절돼도 답변 스트림에는 영향을 주지 않는다(제목은 다음 기회에 다시 붙지 않을 뿐이다).
      */
     private void requestRoomTitle(Long memberId, long roomId, Long userMessageId, String content) {
         try {
-            Schedulers.boundedElastic().schedule(
+            ROOM_TITLE_SCHEDULER.schedule(
                     () -> chatRoomTitleService.assignIfFirstQuestion(memberId, roomId, userMessageId, content));
         } catch (RuntimeException exception) {
             log.warn("Scheduling chat room title failed. roomId={}, errorType={}",
