@@ -763,6 +763,79 @@ class ChatStreamApiTest {
                     {"calls":1,"totalTokens":null}"""));
         }
 
+        @Test
+        @DisplayName("취소 시점에 일부 호출만 사용량을 보고했으면 토큰 합은 비우고 호출별 내역과 판정 값은 남긴다")
+        void cancelledWithPartialModelUsageKeepsKnownValuesOnly() throws Exception {
+            stubRejectedDecision();
+            stubQuestion();
+            LlmUsageLedger ledger = new LlmUsageLedger();
+            LlmUsageFixtures.reported(ledger, "gpt-test", 8, 5);
+            LlmUsageFixtures.started(ledger);
+            CountDownLatch cancelled = new CountDownLatch(1);
+            stubAnswerWithUsage(Flux.concat(Flux.just("일부"), Flux.never()).doOnCancel(cancelled::countDown), ledger);
+
+            MvcResult started = mvc.perform(ask(REQUEST_BODY, bearer()))
+                    .andExpect(request().asyncStarted())
+                    .andReturn();
+            await().atMost(Duration.ofSeconds(10)).until(() ->
+                    started.getResponse().getContentAsString(StandardCharsets.UTF_8).contains("event:delta"));
+
+            notifyDisconnect(started);
+
+            assertThat(cancelled.await(10, TimeUnit.SECONDS)).as("model subscription cancelled").isTrue();
+            verify(metrics, timeout(10_000)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.CANCELLED);
+            assertThat(result.llmCallCount()).isEqualTo(2);
+            assertThat(result.inputTokens()).isNull();
+            assertThat(result.outputTokens()).isNull();
+            assertThat(result.modelUsage()).contains("\"inputTokens\":8").contains("\"outputTokens\":5");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+        }
+
+        @Test
+        @DisplayName("모델 사용량이 모두 보고된 뒤 실패하면 토큰 합과 판정 값을 함께 남긴다")
+        void failedAfterUsageReportedKeepsTokensAndRoutingMetrics() throws Exception {
+            stubRejectedDecision();
+            stubQuestion();
+            LlmUsageLedger ledger = new LlmUsageLedger();
+            LlmUsageFixtures.reported(ledger, "gpt-test", 8, 5);
+            stubAnswerWithUsage(
+                    Flux.concat(Flux.just("일부"), Flux.error(new IllegalStateException("model down"))), ledger);
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED, events);
+            assertThat(result.inputTokens()).isEqualTo(8L);
+            assertThat(result.outputTokens()).isEqualTo(5L);
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+        }
+
+        @Test
+        @DisplayName("stream() 이 동기 예외로 실패해도 FAILED 행에 임베딩과 판정 값을 남긴다")
+        void synchronousStreamFailureKeepsRoutingMetrics() throws Exception {
+            stubRejectedDecision();
+            stubQuestion();
+            when(mcpChat.stream(ROOM_ID, MEMBER_ID, QUESTION)).thenThrow(new IllegalArgumentException("bad"));
+
+            mvc.perform(ask(REQUEST_BODY, bearer())).andExpect(status().is(500));
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED);
+            assertThat(result.llmCallCount()).isZero();
+            assertThat(result.faqSimilarity()).isEqualTo(0.55);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":120}"""));
+        }
+
+        private void stubRejectedDecision() {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.REJECTED, null, null, null, 0, 120L, 0.55, 1));
+        }
+
         private FaqMatch acceptedFaq() {
             FaqMatch faq = org.mockito.Mockito.mock(FaqMatch.class);
             when(faq.getFaqId()).thenReturn(5L);
