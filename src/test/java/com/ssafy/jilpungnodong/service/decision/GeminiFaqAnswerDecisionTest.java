@@ -53,7 +53,7 @@ class GeminiFaqAnswerDecisionTest {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         service = new FaqAnswerDecisionService(
-                new GeminiFaqAnswerDecisionClient(builder.build(), objectMapper, "test-key"), 0.9, 0.1);
+                new GeminiFaqAnswerDecisionClient(builder.build(), objectMapper, "test-key"), 0.9, 0.1, -1.0);
     }
 
     @Test

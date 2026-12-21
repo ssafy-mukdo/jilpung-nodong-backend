@@ -19,19 +19,25 @@ public class FaqAnswerDecisionService {
     private final FaqAnswerDecisionClient client;
     private final double acceptanceThreshold;
     private final double rejectionThreshold;
+    private final double minimumSimilarity;
 
     public FaqAnswerDecisionService(
             FaqAnswerDecisionClient client,
             @Value("${faq.decision.acceptance-threshold:0.9}") double acceptanceThreshold,
-            @Value("${faq.decision.rejection-threshold:0.1}") double rejectionThreshold
+            @Value("${faq.decision.rejection-threshold:0.1}") double rejectionThreshold,
+            @Value("${faq.decision.minimum-similarity:-1.0}") double minimumSimilarity
     ) {
         if (!(0 <= rejectionThreshold && rejectionThreshold < acceptanceThreshold && acceptanceThreshold <= 1)) {
             throw new IllegalArgumentException("FAQ 판정 기준은 0 ≤ 거절 기준 < 채택 기준 ≤ 1이어야 합니다.");
+        }
+        if (!Double.isFinite(minimumSimilarity) || minimumSimilarity < -1.0 || minimumSimilarity > 1.0) {
+            throw new IllegalArgumentException("faq.decision.minimum-similarity는 -1~1이어야 합니다.");
         }
 
         this.client = client;
         this.acceptanceThreshold = acceptanceThreshold;
         this.rejectionThreshold = rejectionThreshold;
+        this.minimumSimilarity = minimumSimilarity;
     }
 
     public FaqAnswerDecision evaluate(String question, List<FaqMatch> candidates, String conversationContext) {
@@ -40,6 +46,10 @@ public class FaqAnswerDecisionService {
         }
         if (candidates.isEmpty()) {
             return new FaqAnswerDecision(FaqAnswerDecisionStatus.REJECTED, null, null, null, 0, null, null, 0);
+        }
+        // 후보는 유사도 내림차순이라 첫 후보가 1위다. 1위가 기준보다 낮으면 판정 모델을 부르지 않는다(같은 값은 판정한다).
+        if (candidates.getFirst().getSimilarity() < minimumSimilarity) {
+            return new FaqAnswerDecision(FaqAnswerDecisionStatus.SKIPPED, null, null, null, 0, 0L, null, 0);
         }
 
         long startedAt = System.nanoTime();
