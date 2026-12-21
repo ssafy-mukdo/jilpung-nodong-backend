@@ -59,7 +59,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class ChatStreamService {
 
-    /** 제목 작업 전용. 스레드 4개, 대기 100건까지만 받고 넘치면 거절한다. */
+    /** 제목 작업 전용. 스레드 4개, 스레드마다 대기 100건까지만 받고 넘치면 거절한다. */
     private static final Scheduler ROOM_TITLE_SCHEDULER =
             Schedulers.newBoundedElastic(4, 100, "room-title", 60, true);
 

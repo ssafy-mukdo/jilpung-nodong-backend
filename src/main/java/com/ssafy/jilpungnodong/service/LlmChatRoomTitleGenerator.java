@@ -46,7 +46,7 @@ public class LlmChatRoomTitleGenerator implements ChatRoomTitleGenerator {
 
     /**
      * 모델 호출 전용. timeout 뒤에도 HTTP 호출이 바로 끊기지 않고 스레드를 잡고 있을 수 있어,
-     * 답변 스트림이 쓰는 공용 boundedElastic 과 분리하고 개수를 제한한다. 넘치면 거절되어 대체 제목을 쓴다.
+     * 답변 스트림이 쓰는 공용 boundedElastic 과 분리하고 스레드 8개, 스레드마다 대기 20건으로 제한한다. 넘치면 거절되어 대체 제목을 쓴다.
      */
     private static final Scheduler MODEL_CALL_SCHEDULER =
             Schedulers.newBoundedElastic(8, 20, "room-title-model", 60, true);
