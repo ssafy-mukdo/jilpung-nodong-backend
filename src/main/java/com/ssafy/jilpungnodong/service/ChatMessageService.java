@@ -89,12 +89,7 @@ public class ChatMessageService {
         if (roomId <= 0 || size < 1 || size > 100 || (cursor != null && cursor.isEmpty())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
-        if (chatRoomMapper.findByIdAndMemberId(roomId, memberId) == null) {
-            if (chatRoomMapper.findById(roomId) == null) {
-                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
-            }
-            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
-        }
+        validateRoomAccess(memberId, roomId);
 
         ChatMessageCursor decoded = decodeCursor(cursor);
         List<ChatMessage> messages = chatMessageMapper.findBeforeCursorByRoomId(
@@ -160,6 +155,16 @@ public class ChatMessageService {
     private void validateRoomId(long roomId) {
         if (roomId <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    public void validateRoomAccess(Long memberId, long roomId) {
+        validateRoomId(roomId);
+        if (chatRoomMapper.findByIdAndMemberId(roomId, memberId) == null) {
+            if (chatRoomMapper.findById(roomId) == null) {
+                throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+            }
+            throw new BusinessException(ErrorCode.CHAT_ROOM_FORBIDDEN);
         }
     }
 

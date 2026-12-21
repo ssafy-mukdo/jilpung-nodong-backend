@@ -92,3 +92,7 @@ faq:
     jev:
       api-key: ${JEV_API_KEY:}
       model: ${JEV_MODEL:jev-1.16.0}
+
+app:
+  chat:
+    answer-mode: ${CHAT_ANSWER_MODE:baseline}
