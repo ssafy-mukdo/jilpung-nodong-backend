@@ -63,6 +63,7 @@ public class ChatStreamService {
 
     private final ChatMessageService chatMessageService;
     private final ChatMetricsService chatMetricsService;
+    private final ChatRoomTitleService chatRoomTitleService;
     private final ObjectProvider<McpChatService> mcpChatServiceProvider;
     private final FaqService faqService;
     private final FaqAnswerDecisionService faqAnswerDecisionService;
@@ -78,6 +79,7 @@ public class ChatStreamService {
     public ChatStreamService(
             ChatMessageService chatMessageService,
             ChatMetricsService chatMetricsService,
+            ChatRoomTitleService chatRoomTitleService,
             ObjectProvider<McpChatService> mcpChatServiceProvider,
             FaqService faqService,
             FaqAnswerDecisionService faqAnswerDecisionService,
@@ -88,6 +90,7 @@ public class ChatStreamService {
     ) {
         this.chatMessageService = chatMessageService;
         this.chatMetricsService = chatMetricsService;
+        this.chatRoomTitleService = chatRoomTitleService;
         this.mcpChatServiceProvider = mcpChatServiceProvider;
         this.faqService = faqService;
         this.faqAnswerDecisionService = faqAnswerDecisionService;
@@ -122,6 +125,7 @@ public class ChatStreamService {
         }
 
         ChatMessageResponse question = chatMessageService.createUserMessage(memberId, roomId, request);
+        requestRoomTitle(memberId, roomId, question.messageId(), request.content());
         UUID requestId = UUID.randomUUID();
         MetricsRecorder metrics = new MetricsRecorder(
                 requestId, question.messageId(), startedNanos, acceptedAt, faq != null,
@@ -168,6 +172,21 @@ public class ChatStreamService {
         } catch (RuntimeException exception) {
             log.warn("FAQ routing failed. Trying LLM path. errorType={}", exception.getClass().getSimpleName());
             return new FaqRouting(null, searched);
+        }
+    }
+
+    /**
+     * 방의 첫 질문이면 제목을 자동으로 붙이도록 백그라운드에 맡긴다. FAQ 경로와 LLM 경로 모두 여기서 한 번만 부른다.
+     * 첫 질문인지 확인하는 조회와 제목 모델 호출은 모두 boundedElastic 에서 하고, 요청 스레드는 예약만 한다.
+     * 예약이 실패해도 답변 스트림에는 영향을 주지 않는다(제목은 다음 기회에 다시 붙지 않을 뿐이다).
+     */
+    private void requestRoomTitle(Long memberId, long roomId, Long userMessageId, String content) {
+        try {
+            Schedulers.boundedElastic().schedule(
+                    () -> chatRoomTitleService.assignIfFirstQuestion(memberId, roomId, userMessageId, content));
+        } catch (RuntimeException exception) {
+            log.warn("Scheduling chat room title failed. roomId={}, errorType={}",
+                    roomId, exception.getClass().getSimpleName());
         }
     }
 

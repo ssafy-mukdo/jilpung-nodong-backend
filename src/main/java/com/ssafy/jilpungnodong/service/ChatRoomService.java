@@ -17,9 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ChatRoomService {
 
-    private static final String DEFAULT_TITLE = "새 상담";
+    static final String DEFAULT_TITLE = "새 상담";
 
-    private static final int MAX_TITLE_LENGTH = 100;
+    static final int MAX_TITLE_LENGTH = 100;
 
     private final ChatRoomMapper chatRoomMapper;
 

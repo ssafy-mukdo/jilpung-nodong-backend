@@ -95,4 +95,7 @@ faq:
 
 app:
   chat:
+    room-title:
+      llm-enabled: true
+      timeout: 5s
     answer-mode: ${CHAT_ANSWER_MODE:baseline}

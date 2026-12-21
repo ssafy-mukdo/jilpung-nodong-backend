@@ -20,6 +20,12 @@
         SET title = #{title}, updated_at = CURRENT_TIMESTAMP
         WHERE room_id = #{roomId} AND member_id = #{memberId}
     </update>
+    <!-- 자동 제목은 updated_at 을 올리지 않아 방 목록 순서를 바꾸지 않는다. 사용자가 일부러 "새 상담" 으로 둔 제목은 기본 제목과 구분할 수 없다(새 컬럼을 두지 않는다). -->
+    <update id="updateTitleIfDefault">
+        UPDATE chat_room
+        SET title = #{title}
+        WHERE room_id = #{roomId} AND member_id = #{memberId} AND title = #{defaultTitle}
+    </update>
     <update id="touchByIdAndMemberId">
         UPDATE chat_room
         SET updated_at = CURRENT_TIMESTAMP

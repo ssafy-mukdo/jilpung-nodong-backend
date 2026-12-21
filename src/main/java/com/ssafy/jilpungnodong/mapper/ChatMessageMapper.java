@@ -14,6 +14,8 @@ public interface ChatMessageMapper {
 
     ChatMessage findById(@Param("messageId") Long messageId);
 
+    long countUserMessagesBefore(@Param("roomId") Long roomId, @Param("messageId") Long messageId);
+
     List<ChatMessage> findBeforeCursorByRoomId(
             @Param("roomId") Long roomId,
             @Param("createdAt") Instant createdAt,
