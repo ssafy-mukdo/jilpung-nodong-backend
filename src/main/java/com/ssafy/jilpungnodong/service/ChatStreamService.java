@@ -20,6 +20,7 @@ import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -66,6 +67,7 @@ public class ChatStreamService {
 
     static final int MAX_CONTENT_LENGTH = 2000;
     static final String RESPONSE_TYPE_LLM = "LLM";
+    private static final int MAX_CAUSE_DEPTH = 10;
 
     private final ChatMessageService chatMessageService;
     private final ChatMetricsService chatMetricsService;
@@ -236,6 +238,7 @@ public class ChatStreamService {
      * 스트리밍 모델의 사용량은 보통 마지막 청크에서야 보고되므로 중간에 끊기면 그 호출의 토큰은 알 수 없고, 추정하지 않는다.
      * 지연 시간은 open() 에 들어온 때부터 기록 직전까지다(FAQ 판정 시간을 포함한다). 기록 시점에 시작만 하고 끝나지 않은
      * 모델 호출은 사용량 없이 호출 수에만 잡힌다.
+     * error 이벤트를 보내고 끝나는 경로만 보낸 ErrorCode 이름을 함께 남기고, 그 밖의 경로는 오류 코드를 null 로 둔다.
      */
     private final class MetricsRecorder {
 
@@ -264,6 +267,11 @@ public class ChatStreamService {
         }
 
         void record(MetricsStatus status, LlmUsageLedger usage) {
+            record(status, usage, null);
+        }
+
+        /** errorCode 는 error 이벤트로 클라이언트에 보낸 ErrorCode 이름이다. 그 밖의 경로는 null 로 남긴다. */
+        void record(MetricsStatus status, LlmUsageLedger usage, String errorCode) {
             if (!recorded.compareAndSet(false, true)) {
                 return;
             }
@@ -275,7 +283,8 @@ public class ChatStreamService {
                 ChatMetricsResult result = faqAnswer
                         ? ChatMetricsResult.ofFaq(status, summary, modelUsage, latencyMs, acceptedAt)
                         : ChatMetricsResult.ofLlm(status, summary, modelUsage, latencyMs, acceptedAt);
-                chatMetricsService.finish(requestId, userMessageId, result.withRouting(routing, jevMetricsJson()));
+                chatMetricsService.finish(requestId, userMessageId,
+                        result.withRouting(routing, jevMetricsJson()).withErrorCode(errorCode));
             } catch (RuntimeException exception) {
                 log.warn("Recording chat metrics failed. requestId={}", requestId, exception);
             }
@@ -303,6 +312,21 @@ public class ChatStreamService {
                 return null;
             }
         }
+    }
+
+    /**
+     * 오류나 그 원인 체인에 McpToolUnavailableException 이 있는지 본다. 지금 Spring AI 는 예외를 그대로 전달하지만,
+     * 버전이나 중간 연산자가 감싸도 알아보도록 원인을 따라간다. 순환 참조에 대비해 깊이를 제한한다.
+     */
+    private static boolean isToolUnavailable(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof McpToolUnavailableException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     /**
@@ -391,8 +415,11 @@ public class ChatStreamService {
             }
 
             log.warn("Chat stream failed. roomId={}, userMessageId={}", roomId, userMessageId, error);
-            metrics.record(MetricsStatus.FAILED, usage);
-            finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
+            ChatStreamError payload = isToolUnavailable(error)
+                    ? ChatStreamError.toolUnavailable()
+                    : ChatStreamError.of(ErrorCode.AI_UNAVAILABLE);
+            metrics.record(MetricsStatus.FAILED, usage, payload.errorCode());
+            finish("error", payload);
         }
 
         @Override
@@ -404,7 +431,7 @@ public class ChatStreamService {
             String text = answer.toString();
             if (text.isBlank()) {
                 log.warn("Chat stream ended without answer. roomId={}, userMessageId={}", roomId, userMessageId);
-                metrics.record(MetricsStatus.FAILED, usage);
+                metrics.record(MetricsStatus.FAILED, usage, ErrorCode.AI_UNAVAILABLE.name());
                 finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
                 return;
             }
@@ -426,7 +453,7 @@ public class ChatStreamService {
                     log.error("Saving chat answer failed. roomId={}, userMessageId={}",
                             roomId, userMessageId, exception);
                 }
-                metrics.record(MetricsStatus.FAILED, usage);
+                metrics.record(MetricsStatus.FAILED, usage, ErrorCode.INTERNAL_ERROR.name());
                 finish("error", ChatStreamError.of(ErrorCode.INTERNAL_ERROR));
                 return;
             }

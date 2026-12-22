@@ -27,6 +27,7 @@ public enum ErrorCode {
     INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "Refresh Token이 유효하지 않습니다"),
 
     AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "답변을 완료하지 못했습니다."),
+    TOOL_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "상담 자료를 조회하지 못해 답변하지 못했습니다."),
 
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다");
 

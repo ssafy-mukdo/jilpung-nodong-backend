@@ -12,6 +12,7 @@ import java.time.Instant;
  * 아니라 후보 1위의 벡터 유사도이다.
  * 토큰 수는 모든 모델 호출이 사용량을 보고했을 때만 값이 있다.
  * createdAt 은 요청을 접수한 시각이다. 시작 기록이 없어 끝난 행을 새로 넣을 때 created_at 으로 쓴다.
+ * errorCode 는 error 이벤트로 끝난 요청이 클라이언트에 보낸 ErrorCode 이름이고, 그 밖의 요청은 null 이다.
  */
 public record ChatMetricsResult(
         MetricsStatus status,
@@ -25,7 +26,8 @@ public record ChatMetricsResult(
         String jevMetrics,
         String modelUsage,
         long latencyMs,
-        Instant createdAt
+        Instant createdAt,
+        String errorCode
 ) {
 
     /**
@@ -78,7 +80,31 @@ public record ChatMetricsResult(
                 jevMetrics,
                 modelUsage,
                 latencyMs,
-                createdAt
+                createdAt,
+                errorCode
+        );
+    }
+
+    /** error 이벤트로 끝난 요청의 오류 코드를 채운 복사본을 돌려준다. errorCode 가 null 이면 그대로 돌려준다. */
+    public ChatMetricsResult withErrorCode(String errorCode) {
+        if (errorCode == null) {
+            return this;
+        }
+
+        return new ChatMetricsResult(
+                status,
+                responseType,
+                faqSimilarity,
+                jevResult,
+                llmCallCount,
+                inputTokens,
+                outputTokens,
+                embeddingTokens,
+                jevMetrics,
+                modelUsage,
+                latencyMs,
+                createdAt,
+                errorCode
         );
     }
 
@@ -102,7 +128,8 @@ public record ChatMetricsResult(
                 null,
                 modelUsage,
                 latencyMs,
-                createdAt
+                createdAt,
+                null
         );
     }
 }

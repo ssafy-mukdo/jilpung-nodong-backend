@@ -38,7 +38,7 @@ class ChatMetricsServiceTest {
     @BeforeEach
     void setUp() {
         result = new ChatMetricsResult(
-                MetricsStatus.SUCCESS, null, null, null, 0, null, null, null, null, null, 5, CREATED_AT);
+                MetricsStatus.SUCCESS, null, null, null, 0, null, null, null, null, null, 5, CREATED_AT, null);
     }
 
     @Test
