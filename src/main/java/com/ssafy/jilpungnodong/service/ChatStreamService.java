@@ -78,7 +78,7 @@ public class ChatStreamService {
             ChatRoomTitleService chatRoomTitleService,
             ChatAnswerService chatAnswerService,
             ObjectMapper objectMapper,
-            @Value("${app.chat.answer-mode:baseline}") AnswerMode answerMode,
+            @Value("${app.chat.answer-mode:optimized}") AnswerMode answerMode,
             @Value("${app.chat.stream-idle-timeout:60s}") Duration idleTimeout,
             @Value("${app.chat.stream-max-duration:10m}") Duration maxDuration
     ) {

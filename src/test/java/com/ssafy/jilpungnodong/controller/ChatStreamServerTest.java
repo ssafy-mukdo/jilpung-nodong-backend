@@ -72,7 +72,8 @@ import static org.mockito.Mockito.when;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "app.chat.stream-idle-timeout=30s",
-                "app.chat.stream-max-duration=60s"
+                "app.chat.stream-max-duration=60s",
+                "app.chat.answer-mode=baseline"
         })
 class ChatStreamServerTest {
 

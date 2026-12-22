@@ -91,7 +91,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest(properties = {
         "app.chat.stream-idle-timeout=5s",
-        "app.chat.stream-max-duration=30s"
+        "app.chat.stream-max-duration=30s",
+        "app.chat.answer-mode=baseline"
 })
 @AutoConfigureMockMvc
 class ChatStreamApiTest {
