@@ -38,7 +38,7 @@ class SearchToolServiceTest {
     private final RulingSearchService rulingSearch = mock(RulingSearchService.class);
     private final ChatRoomAccessService accessVerifier = mock(ChatRoomAccessService.class);
     // 세 값을 서로 다르게 둔다. 도구 결과의 similarityThreshold 가 도구마다 맞는 값인지 가리기 위해서다.
-    private final SearchProperties properties = new SearchProperties(0.81, 0.62, 0.73);
+    private final SearchProperties properties = new SearchProperties(0.81, 0.62, 0.73, 0.60);
     private final SearchToolService tools =
             new SearchToolService(counselCaseSearch, rulingSearch, accessVerifier, properties);
 

@@ -12,7 +12,11 @@ class SimilarityFallbackTest {
     private static final double THRESHOLD = 0.70;
 
     private static List<Double> select(List<Double> similarities, int limit) {
-        return SimilarityFallback.select(similarities, limit, THRESHOLD, Double::doubleValue);
+        return select(similarities, limit, SimilarityFallback.NO_FLOOR);
+    }
+
+    private static List<Double> select(List<Double> similarities, int limit, double floor) {
+        return SimilarityFallback.select(similarities, limit, THRESHOLD, floor, Double::doubleValue);
     }
 
     @Test
@@ -101,6 +105,27 @@ class SimilarityFallbackTest {
         List<Double> found = select(List.of(0.80, 0.75, THRESHOLD, justBelow), 4);
 
         assertThat(found).containsExactly(0.80, 0.75, THRESHOLD);
+    }
+
+    @Test
+    @DisplayName("기준 이상이 부족하면 floor 이상인 행만 돌려준다(floor 와 같은 값은 포함)")
+    void fallbackKeepsOnlyRowsAtOrAboveFloor() {
+        List<Double> found = select(List.of(0.75, 0.60, Math.nextDown(0.60), 0.50), 5, 0.60);
+
+        assertThat(found).containsExactly(0.75, 0.60);
+    }
+
+    @Test
+    @DisplayName("전부 floor 보다 낮으면 빈 목록이다")
+    void emptyWhenEveryRowIsBelowFloor() {
+        assertThat(select(List.of(0.59, 0.50, 0.40), 5, 0.60)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("floor 가 있어도 min(3, limit)건을 넘겨 채우지 않는다")
+    void floorDoesNotExceedWantedCount() {
+        assertThat(select(List.of(0.69, 0.68, 0.67, 0.66, 0.65), 5, 0.60)).containsExactly(0.69, 0.68, 0.67);
+        assertThat(select(List.of(0.69, 0.68, 0.67), 1, 0.60)).containsExactly(0.69);
     }
 
     @Test

@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
  * 근거로 내세우지 않는다. FAQ 검색(CounselCaseSearchService)도 같은 기준이다.
  * 유사도(1 - 코사인 거리)가 search.case-similarity-threshold 이상인 행이 min(3, limit)건 이상이면 그 행만 돌려준다.
  * 그보다 적으면 기준과 무관하게 상위 min(3, limit)건을 돌려주고 결과를 비우지 않는다(SimilarityFallback).
+ * search_cases 와 달리 바닥(floor)이 없다.
  * 낮은 유사도 행을 구별할 수 있도록 각 행의 similarity 와 기준값(SearchToolResult.similarityThreshold)이 함께 내려간다.
  */
 @Service
@@ -40,6 +41,7 @@ public class RulingSearchService {
                 consultationCaseMapper.search(embedding, limit, true),
                 limit,
                 properties.caseSimilarityThreshold(),
+                SimilarityFallback.NO_FLOOR,
                 CaseMatch::getSimilarity
         );
     }

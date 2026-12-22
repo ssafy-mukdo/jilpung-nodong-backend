@@ -76,7 +76,8 @@ ingest:
   # 임시: 질의회시(행정해석) 출처 이름이 확정되기 전까지 쓰는 값
   case-source-name: moel-labor-portal-ruling
 
-# 검색 유사도 기준(유사도 = 1 - cosine distance). 이 값 미만은 약한 후보로 표시되며, 기준 이상인 결과가 부족하면 상위 3건(limit 이 더 작으면 limit 건)까지는 반환된다.
+# 검색 유사도 기준(유사도 = 1 - cosine distance). 이 값 미만은 약한 후보로 표시된다. 기준 이상인 결과가 3건(limit 이 더 작으면 limit 건)에 못 미치면
+# search_rulings 는 상위 결과를 그 건수까지 그대로, search_cases 는 바닥(counsel-case-similarity-floor) 이상인 것만 그 건수까지 반환한다.
 # 2026-12 바꿔 말하기 20문항과 질의회시 6문항의 유사도 분포로 정했다.
 search:
   # 현재 검색 필터로 쓰지 않는다.
@@ -85,6 +86,8 @@ search:
   case-similarity-threshold: 0.60
   # search_cases(상담 문답)가 기준 충족으로 보는 유사도
   counsel-case-similarity-threshold: 0.70
+  # search_cases 가 기준 미만 결과를 채울 때 이 유사도 미만은 반환하지 않는다(결과가 0건일 수 있다). counsel-case-similarity-threshold 이하여야 한다
+  counsel-case-similarity-floor: 0.60
 
 faq:
   decision:

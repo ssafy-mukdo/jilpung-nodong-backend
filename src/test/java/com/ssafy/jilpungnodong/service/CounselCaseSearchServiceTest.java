@@ -21,9 +21,9 @@ class CounselCaseSearchServiceTest {
 
     private final QueryEmbeddingService embedding = mock(QueryEmbeddingService.class);
     private final FaqMapper faqMapper = mock(FaqMapper.class);
-    // 세 값을 서로 다르게 둔다. search_cases 는 counselCase(0.70)만 쓰고 faq(0.80)와 case(0.60)는 쓰지 않는다.
+    // 기준값을 서로 다르게 둔다. search_cases 는 counselCase 기준(0.70)과 바닥(0.60)만 쓰고 faq(0.80)와 case(0.50)는 쓰지 않는다.
     private final CounselCaseSearchService service =
-            new CounselCaseSearchService(embedding, faqMapper, new SearchProperties(0.80, 0.60, 0.70));
+            new CounselCaseSearchService(embedding, faqMapper, new SearchProperties(0.80, 0.50, 0.70, 0.60));
 
     private final float[] vector = {1f};
 
@@ -58,34 +58,55 @@ class CounselCaseSearchServiceTest {
     @DisplayName("기준 이상이 1건이고 limit 이 5이면 상위 3건을 돌려준다")
     void returnsTopThreeWhenOnlyOneMeetsThreshold() {
         FaqMatch first = faq(1L, "하나", "답", 0.72);
-        FaqMatch second = faq(2L, "둘", "답", 0.55);
-        FaqMatch third = faq(3L, "셋", "답", 0.50);
-        FaqMatch fourth = faq(4L, "넷", "답", 0.45);
-        FaqMatch fifth = faq(5L, "다섯", "답", 0.40);
+        FaqMatch second = faq(2L, "둘", "답", 0.68);
+        FaqMatch third = faq(3L, "셋", "답", 0.65);
+        FaqMatch fourth = faq(4L, "넷", "답", 0.63);
+        FaqMatch fifth = faq(5L, "다섯", "답", 0.61);
         when(faqMapper.search(vector, 5, true)).thenReturn(List.of(first, second, third, fourth, fifth));
 
         assertThat(service.search("연차", 5)).containsExactly(first, second, third);
     }
 
     @Test
-    @DisplayName("전부 기준 미만이어도 결과를 비우지 않고 상위 3건을 돌려준다")
+    @DisplayName("전부 기준 미만이어도 바닥 이상이면 상위 3건을 돌려준다")
     void returnsTopThreeWhenNoneMeetsThreshold() {
-        FaqMatch first = faq(1L, "하나", "답", 0.50);
-        FaqMatch second = faq(2L, "둘", "답", 0.40);
-        FaqMatch third = faq(3L, "셋", "답", 0.30);
-        FaqMatch fourth = faq(4L, "넷", "답", 0.20);
+        FaqMatch first = faq(1L, "하나", "답", 0.69);
+        FaqMatch second = faq(2L, "둘", "답", 0.66);
+        FaqMatch third = faq(3L, "셋", "답", 0.63);
+        FaqMatch fourth = faq(4L, "넷", "답", 0.61);
         when(faqMapper.search(vector, 5, true)).thenReturn(List.of(first, second, third, fourth));
 
         assertThat(service.search("연차", 5)).containsExactly(first, second, third);
     }
 
     @Test
-    @DisplayName("limit 이 1이면 기준 미만이어도 1건을 돌려준다")
+    @DisplayName("limit 이 1이면 기준 미만이어도 바닥 이상 1건을 돌려준다")
     void returnsOneRowWhenLimitIsOneEvenBelowThreshold() {
-        FaqMatch only = faq(1L, "하나", "답", 0.30);
+        FaqMatch only = faq(1L, "하나", "답", 0.65);
         when(faqMapper.search(vector, 1, true)).thenReturn(List.of(only));
 
         assertThat(service.search("연차", 1)).containsExactly(only);
+    }
+
+    @Test
+    @DisplayName("바닥(0.60)보다 낮은 행은 채우지 않는다(바닥과 같은 값은 포함)")
+    void appliesSimilarityFloor() {
+        FaqMatch first = faq(1L, "하나", "답", 0.65);
+        FaqMatch second = faq(2L, "둘", "답", 0.60);
+        FaqMatch third = faq(3L, "셋", "답", 0.59);
+        when(faqMapper.search(vector, 5, true)).thenReturn(List.of(first, second, third));
+
+        assertThat(service.search("연차", 5)).containsExactly(first, second);
+    }
+
+    @Test
+    @DisplayName("전부 바닥보다 낮으면 빈 목록이다")
+    void returnsEmptyWhenEveryRowIsBelowFloor() {
+        FaqMatch first = faq(1L, "하나", "답", 0.59);
+        FaqMatch second = faq(2L, "둘", "답", 0.40);
+        when(faqMapper.search(vector, 5, true)).thenReturn(List.of(first, second));
+
+        assertThat(service.search("연차", 5)).isEmpty();
     }
 
     @Test

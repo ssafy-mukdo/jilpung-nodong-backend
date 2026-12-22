@@ -69,9 +69,11 @@ public class SearchToolService {
                     Each item has a similarity (0 to 1, higher is more similar) \
                     and the result has a similarityThreshold. \
                     An item with similarity at or above similarityThreshold meets the bar. \
-                    When too few items meet it, the top few are still returned as a fallback, so an item whose \
-                    similarity is below similarityThreshold is only a weak candidate: \
-                    use it only after checking that it really matches the user's situation. \
+                    When too few items meet it, the best remaining items that are still reasonably similar are \
+                    returned as a fallback, so an item whose similarity is below similarityThreshold is only a \
+                    weak candidate: use it only after checking that it really matches the user's situation. \
+                    The list can be empty when nothing is similar enough; \
+                    in that case also call search_rulings before answering. \
                     If every item is below similarityThreshold, also call search_rulings before answering."""
     )
     public SearchToolResult searchCases(

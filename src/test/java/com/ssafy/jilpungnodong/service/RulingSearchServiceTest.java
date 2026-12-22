@@ -21,7 +21,7 @@ class RulingSearchServiceTest {
     private final ConsultationCaseMapper caseMapper = mock(ConsultationCaseMapper.class);
     // 세 값을 서로 다르게 둔다. search_rulings 는 case(0.60)만 쓰고 faq(0.80)와 counselCase(0.01)는 쓰지 않는다.
     private final RulingSearchService service =
-            new RulingSearchService(embedding, caseMapper, new SearchProperties(0.80, 0.60, 0.01));
+            new RulingSearchService(embedding, caseMapper, new SearchProperties(0.80, 0.60, 0.01, 0.0));
 
     private final float[] vector = {1f};
 
@@ -84,6 +84,19 @@ class RulingSearchServiceTest {
         when(caseMapper.search(vector, 1, true)).thenReturn(List.of(only));
 
         assertThat(service.search("해고", 1)).containsExactly(only);
+    }
+
+    @Test
+    @DisplayName("search_cases 바닥 설정은 search_rulings 에 영향이 없다(바닥보다 낮아도 상위 3건)")
+    void ignoresSearchCasesFloor() {
+        RulingSearchService configured =
+                new RulingSearchService(embedding, caseMapper, new SearchProperties(0.80, 0.60, 0.90, 0.90));
+        CaseMatch first = ruling(1L, "하나", "답", 0.45);
+        CaseMatch second = ruling(2L, "둘", "답", 0.30);
+        CaseMatch third = ruling(3L, "셋", "답", 0.20);
+        when(caseMapper.search(vector, 5, true)).thenReturn(List.of(first, second, third));
+
+        assertThat(configured.search("해고", 5)).containsExactly(first, second, third);
     }
 
     @Test
