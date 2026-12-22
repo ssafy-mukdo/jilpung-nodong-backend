@@ -80,7 +80,7 @@ public class EvaluationRunner {
                 elapsedMillis(startedAt), usage.callCount(),
                 prepared.isFaq() ? Long.valueOf(0L) : usage.inputTokens(),
                 prepared.isFaq() ? Long.valueOf(0L) : usage.outputTokens(),
-                faqMetrics(prepared), null);
+                faqMetrics(prepared), null, null);
     }
 
     private static EvaluationResult failure(
@@ -92,7 +92,7 @@ public class EvaluationRunner {
                 usage == null ? null : usage.callCount(),
                 usage == null ? null : usage.inputTokens(),
                 usage == null ? null : usage.outputTokens(),
-                faqMetrics(prepared), errorCode.name());
+                faqMetrics(prepared), errorCode.name(), null);
     }
 
     private static EvaluationResult.Faq faqMetrics(PreparedAnswer prepared) {
