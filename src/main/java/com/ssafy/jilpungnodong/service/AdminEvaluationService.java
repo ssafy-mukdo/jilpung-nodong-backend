@@ -34,6 +34,7 @@ public class AdminEvaluationService {
     private final EvaluationRunner runner;
     private final ChatEvaluationMapper mapper;
     private final ObjectMapper json;
+    private final EvaluationCostCalculator costCalculator;
 
     // 모델 실행 중 DB 트랜잭션을 열어 두지 않는다. 두 결과를 하나의 INSERT로 저장한다.
     public EvaluationDetail compare(long memberId, EvaluationCompareRequest request) {
@@ -92,10 +93,13 @@ public class AdminEvaluationService {
     }
 
     private EvaluationDetail toDetail(ChatEvaluation row, EvaluationResult baseline, EvaluationResult optimized) {
+        // 비용은 저장하지 않는다. 저장된 값이 있어도 무시하고 현재 단가로 다시 계산한다.
+        baseline = baseline.withCost(costCalculator.cost(baseline, false));
+        optimized = optimized.withCost(costCalculator.cost(optimized, true));
         EvaluationStatus status = status(baseline, optimized);
         EvaluationDetail.Comparison comparison = status == EvaluationStatus.SUCCESS
                 ? compareMetrics(baseline, optimized)
-                : new EvaluationDetail.Comparison(null, null, null);
+                : new EvaluationDetail.Comparison(null, null, null, null, null);
         return new EvaluationDetail(row.evaluationId(), row.createdAt(), row.question(), status,
                 baseline, optimized, comparison);
     }
@@ -111,9 +115,11 @@ public class AdminEvaluationService {
     private EvaluationDetail.Comparison compareMetrics(EvaluationResult baseline, EvaluationResult optimized) {
         Integer saved = baseline.llmCallCount() == null || optimized.llmCallCount() == null
                 ? null : baseline.llmCallCount() - optimized.llmCallCount();
+        EvaluationCostCalculator.Savings savings = costCalculator.savings(baseline.cost(), optimized.cost());
         return new EvaluationDetail.Comparison(saved,
                 reductionPct(totalTokens(baseline), totalTokens(optimized)),
-                reductionPct(baseline.latencyMs(), optimized.latencyMs()));
+                reductionPct(baseline.latencyMs(), optimized.latencyMs()),
+                savings.costSavedUsd(), savings.costReductionPct());
     }
 
     private Double totalTokens(EvaluationResult result) {

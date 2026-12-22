@@ -3,6 +3,11 @@ spring:
     openai:
       # 테스트 전용 더미 값(실제 키 아님). 이 파일이 main 설정을 가려서 Spring AI 자동 설정에 키가 필요하다.
       api-key: test-dummy-key
+      # 비용 계산기가 모델명을 주입받는다. main 설정과 같은 값을 둔다.
+      chat:
+        model: gpt-4.1-mini
+      embedding:
+        model: text-embedding-3-small
   datasource:
     url: jdbc:h2:mem:auth;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
     username: sa
@@ -20,6 +25,17 @@ app:
     room-title:
       # 테스트에서는 실제 모델을 부르지 않고 질문을 잘라 만든 대체 제목만 쓴다.
       llm-enabled: false
+  pricing:
+    models:
+      "[gpt-4.1-mini]":
+        input-per-million: 0.40
+        output-per-million: 1.60
+      "[text-embedding-3-small]":
+        input-per-million: 0.02
+        output-per-million: 0
+      "[gemini-decision-1]":
+        input-per-million: 0.10
+        output-per-million: 0
 jwt:
   secret: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
   issuer: jilpung-nodong-backend

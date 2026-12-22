@@ -9,8 +9,10 @@ import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 import com.ssafy.jilpungnodong.support.SearchMatchFixtures;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -18,6 +20,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import reactor.core.publisher.Flux;
 
+import static com.ssafy.jilpungnodong.dto.evaluation.EvaluationResult.Role.ANSWER;
+import static com.ssafy.jilpungnodong.dto.evaluation.EvaluationResult.Role.DECISION;
+import static com.ssafy.jilpungnodong.dto.evaluation.EvaluationResult.Role.EMBEDDING;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.mockito.Mockito.mock;
@@ -36,6 +41,12 @@ class EvaluationRunnerTest {
     private final ObjectProvider<McpChatService> mcpProvider = mock();
     private final ChatAnswerService answers = new ChatAnswerService(mcpProvider, faqService, faqDecision);
     private final EvaluationRunner runner = new EvaluationRunner(answers);
+    private final EvaluationCostCalculator calculator = new EvaluationCostCalculator(
+            new ModelPricingProperties(Map.of(
+                    "gpt-4.1-mini", rate("0.40", "1.60"),
+                    "text-embedding-3-small", rate("0.02", "0"),
+                    "gemini-decision-1", rate("0.10", "0"))),
+            "gpt-4.1-mini", "text-embedding-3-small", "gemini-decision-1");
 
     @Test
     void baselineCollectsAnswerChunksAndReportedModelTokensWithoutFaqRouting() {
@@ -102,6 +113,50 @@ class EvaluationRunnerTest {
     }
 
     @Test
+    void optimizedFallsBackToLlmAndLeavesEmbeddingCostUnknownWhenFaqSearchFails() {
+        when(faqService.search(QUESTION)).thenThrow(new IllegalStateException("embedding failed"));
+        LlmUsageLedger usage = new LlmUsageLedger();
+        usage.begin().reportTokens(100, 12);
+        stubLlm(Flux.just("모델 답변"), usage);
+
+        EvaluationResult result = runner.run(ROOM_ID, MEMBER_ID, QUESTION, true);
+
+        assertThat(result.status()).isEqualTo(EvaluationResult.Status.SUCCESS);
+        assertThat(result.faq()).isNull();
+        verifyNoInteractions(faqDecision);
+
+        EvaluationResult.Cost cost = calculator.cost(result, true);
+        assertThat(cost.models()).extracting(EvaluationResult.ModelCost::role).containsExactly(ANSWER, EMBEDDING);
+        assertThat(cost.models().getFirst().costUsd()).isNotNull();
+        assertThat(cost.models().getLast().costUsd()).isNull();
+        assertThat(cost.hasUnpricedModel()).isTrue();
+    }
+
+    @Test
+    void optimizedFallsBackToLlmAndLeavesDecisionCostUnknownWhenDecisionFails() {
+        List<FaqMatch> candidates = List.of(SearchMatchFixtures.faq(11L, "취업특강 참석", "참석 안내", 0.62));
+        when(faqService.search(QUESTION)).thenReturn(new FaqSearchResult(candidates, 14L));
+        when(faqDecision.evaluate(QUESTION, candidates, null))
+                .thenThrow(new IllegalStateException("decision failed"));
+        LlmUsageLedger usage = new LlmUsageLedger();
+        usage.begin().reportTokens(100, 12);
+        stubLlm(Flux.just("모델 답변"), usage);
+
+        EvaluationResult result = runner.run(ROOM_ID, MEMBER_ID, QUESTION, true);
+
+        assertThat(result.status()).isEqualTo(EvaluationResult.Status.SUCCESS);
+        assertThat(result.faq()).isEqualTo(new EvaluationResult.Faq(0.62, null, null, null, null, null, 14L));
+
+        EvaluationResult.Cost cost = calculator.cost(result, true);
+        assertThat(cost.models()).extracting(EvaluationResult.ModelCost::role)
+                .containsExactly(ANSWER, DECISION, EMBEDDING);
+        assertThat(cost.models().get(0).costUsd()).isNotNull();
+        assertThat(cost.models().get(1).costUsd()).isNull();
+        assertThat(cost.models().get(2).costUsd()).isNotNull();
+        assertThat(cost.hasUnpricedModel()).isTrue();
+    }
+
+    @Test
     void failedStreamDiscardsPartialAnswerAndMapsWrappedToolError() {
         LlmUsageLedger usage = new LlmUsageLedger();
         usage.begin();
@@ -157,6 +212,10 @@ class EvaluationRunnerTest {
         } finally {
             release.countDown();
         }
+    }
+
+    private static ModelPricingProperties.Rate rate(String input, String output) {
+        return new ModelPricingProperties.Rate(new BigDecimal(input), new BigDecimal(output));
     }
 
     private void stubLlm(Flux<String> content, LlmUsageLedger usage) {
