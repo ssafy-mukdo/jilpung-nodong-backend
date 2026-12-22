@@ -2,6 +2,7 @@ package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 import com.ssafy.jilpungnodong.dto.metrics.LlmCallUsage;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 
 import java.util.List;
 
@@ -20,17 +21,21 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import reactor.core.publisher.Flux;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
  * McpChatService 를 실제 ChatClient 위에 올려, 감싼 도구 콜백과 toolContext 가 모델 호출 옵션까지 닿는지 확인한다.
- * ChatModel 만 목으로 바꾸므로 LLM 호출은 없다. 도구 실행 루프(모델이 도구를 고르는 구간)는 여기서 검증하지 않는다.
+ * ChatModel 만 목으로 바꾸므로 LLM 호출은 없다. 도구 실행 루프는 도구가 실패했을 때 스트림이 끝나는 모양만 확인한다.
  */
 class McpChatServiceRealClientTest {
 
@@ -85,5 +90,53 @@ class McpChatServiceRealClientTest {
         assertThat(result.usage().snapshot()).isEmpty();
         assertThat(result.content().collectList().block()).containsExactly("안녕하세요");
         assertThat(result.usage().snapshot()).containsExactly(new LlmCallUsage("gpt-test", 11, 3));
+    }
+
+    @Test
+    @DisplayName("도구가 런타임 예외를 던지면 모델을 다시 부르지 않고 스트림이 McpToolUnavailableException 으로 끝난다")
+    void toolRuntimeFailureEndsStreamWithoutCallingModelAgain() {
+        IllegalStateException failure = new IllegalStateException("connection reset");
+
+        assertToolFailureEndsStream(failure);
+    }
+
+    @Test
+    @DisplayName("도구가 ToolExecutionException 을 던져도 도구 결과로 돌려주지 않고 스트림이 McpToolUnavailableException 으로 끝난다")
+    void toolExecutionFailureEndsStreamWithoutCallingModelAgain() {
+        ToolDefinition definition = mock(ToolDefinition.class);
+        when(definition.name()).thenReturn("search_cases");
+        ToolExecutionException failure = new ToolExecutionException(definition, new IllegalStateException("denied"));
+
+        assertToolFailureEndsStream(failure);
+    }
+
+    private void assertToolFailureEndsStream(RuntimeException toolFailure) {
+        ChatModel chatModel = mock(ChatModel.class);
+        when(chatModel.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        AssistantMessage toolCall = AssistantMessage.builder()
+                .content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "search_cases", "{}")))
+                .build();
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                Flux.just(new ChatResponse(List.of(new Generation(toolCall)))),
+                Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("근거 없는 답변")))))
+        );
+
+        ToolCallback searchCases = mock(ToolCallback.class);
+        ToolDefinition definition = mock(ToolDefinition.class);
+        when(definition.name()).thenReturn("search_cases");
+        when(searchCases.getToolDefinition()).thenReturn(definition);
+        when(searchCases.getToolMetadata()).thenReturn(ToolMetadata.builder().build());
+        when(searchCases.call(any(String.class), any())).thenThrow(toolFailure);
+        ToolCallbackProvider mcpTools = () -> new ToolCallback[] {searchCases};
+
+        McpChatService assistant = new McpChatService(ChatClient.create(chatModel), mcpTools);
+
+        AssistantStream result = assistant.stream(101L, 7L, "연차 수당은 어떻게 받나요?");
+
+        assertThatThrownBy(() -> result.content().collectList().block())
+                .isInstanceOf(McpToolUnavailableException.class)
+                .hasCause(toolFailure);
+        verify(chatModel, times(1)).stream(any(Prompt.class));
     }
 }

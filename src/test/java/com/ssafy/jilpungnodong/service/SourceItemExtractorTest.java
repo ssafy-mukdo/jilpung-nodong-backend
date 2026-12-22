@@ -42,6 +42,30 @@ class SourceItemExtractorTest {
     }
 
     @Test
+    @DisplayName("similarityThreshold 가 함께 있는 새 모양에서도 출처를 꺼낸다(래핑과 맨몸 모두)")
+    void extractsFromResultWithSimilarityThreshold() {
+        String bare = "{\"items\":[" + ITEM_JSON + "],\"similarityThreshold\":0.7}";
+        String wrapped = "[{\"text\":\"" + escaped(bare) + "\"}]";
+
+        for (String result : List.of(bare, wrapped)) {
+            assertThat(SourceItemExtractor.extract(result)).singleElement().satisfies(item -> {
+                assertThat(item.id()).isEqualTo(1L);
+                assertThat(item.similarity()).isEqualTo(0.9);
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("similarityThreshold 가 없는 예전 모양(맨몸과 래핑)도 출처를 꺼낸다")
+    void extractsFromLegacyResultWithoutSimilarityThreshold() {
+        String legacy = "{\"items\":[" + ITEM_JSON + "]}";
+        String wrapped = "[{\"text\":\"" + escaped(legacy) + "\"}]";
+
+        assertThat(SourceItemExtractor.extract(legacy)).hasSize(1);
+        assertThat(SourceItemExtractor.extract(wrapped)).hasSize(1);
+    }
+
+    @Test
     @DisplayName("모르는 필드가 있어도 무시한다")
     void ignoresUnknownProperties() {
         String json = "{\"items\":[" + ITEM_JSON.replace("\"id\":1", "\"id\":1,\"extra\":true") + "],\"more\":1}";
@@ -60,6 +84,7 @@ class SourceItemExtractorTest {
         assertThat(SourceItemExtractor.extract("{\"items\":\"문자열\"}")).isEmpty();
         assertThat(SourceItemExtractor.extract("42")).isEmpty();
         assertThat(SourceItemExtractor.extract("{\"items\":[]}")).isEmpty();
+        assertThat(SourceItemExtractor.extract("{\"items\":[null]}")).isEmpty();
     }
 
     @Test

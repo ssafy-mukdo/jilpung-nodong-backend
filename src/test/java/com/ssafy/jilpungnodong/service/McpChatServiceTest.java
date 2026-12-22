@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -101,15 +102,16 @@ class McpChatServiceTest {
     }
 
     @Test
-    @DisplayName("MCP 연결 실패로 도구 목록을 읽지 못하면 stream() 이 던지지 않고 content 의 오류 신호로 도착한다")
+    @DisplayName("MCP 연결 실패로 도구 목록을 읽지 못하면 stream() 이 던지지 않고 content 의 McpToolUnavailableException 오류 신호로 도착한다")
     void toolListingFailureArrivesAsFluxError() {
-        when(mcpTools.getToolCallbacks()).thenThrow(new IllegalStateException("Client failed to initialize"));
+        IllegalStateException failure = new IllegalStateException("Client failed to initialize");
+        when(mcpTools.getToolCallbacks()).thenThrow(failure);
 
         AssistantStream result = assistant.stream(1L, 2L, "질문");
 
         assertThatThrownBy(() -> result.content().collectList().block())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Client failed to initialize");
+                .isInstanceOf(McpToolUnavailableException.class)
+                .hasCause(failure);
         verifyNoInteractions(chatClient);
         assertThat(result.sources().snapshot()).isEmpty();
     }

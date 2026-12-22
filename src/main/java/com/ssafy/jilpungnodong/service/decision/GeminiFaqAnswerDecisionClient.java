@@ -56,7 +56,7 @@ public class GeminiFaqAnswerDecisionClient implements FaqAnswerDecisionClient {
     @Override
     public Optional<FaqAnswerScores> score(String question, FaqMatch candidate, String conversationContext) {
         if (apiKey.isBlank()) {
-            return Optional.empty();
+            return FaqDecisionFailureLog.failed(MODEL, candidate, FaqDecisionFailureLog.KEY_MISSING);
         }
 
         try {
@@ -68,9 +68,13 @@ public class GeminiFaqAnswerDecisionClient implements FaqAnswerDecisionClient {
                     .body(Map.of("model", MODEL, "input", input, "questions", QUESTIONS))
                     .retrieve()
                     .body(JsonNode.class);
-            return FaqDecisionRequest.readScores(response, false);
+            Optional<FaqAnswerScores> scores = FaqDecisionRequest.readScores(response, false);
+            if (scores.isEmpty()) {
+                return FaqDecisionFailureLog.failed(MODEL, candidate, FaqDecisionFailureLog.INVALID_RESPONSE);
+            }
+            return scores;
         } catch (RestClientException | JacksonException | IllegalArgumentException exception) {
-            return Optional.empty();
+            return FaqDecisionFailureLog.failed(MODEL, candidate, exception);
         }
     }
 }

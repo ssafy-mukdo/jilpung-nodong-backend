@@ -3,9 +3,11 @@ package com.ssafy.jilpungnodong.service.decision;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.mapper.FaqMapper;
 import com.ssafy.jilpungnodong.service.FaqAnswerDecisionService;
 import com.ssafy.jilpungnodong.service.FaqService;
+import com.ssafy.jilpungnodong.support.EmbeddingFixtures;
 
 import java.util.List;
 
@@ -51,7 +53,7 @@ class GeminiFaqAnswerDecisionTest {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         service = new FaqAnswerDecisionService(
-                new GeminiFaqAnswerDecisionClient(builder.build(), objectMapper, "test-key"), 0.9, 0.1);
+                new GeminiFaqAnswerDecisionClient(builder.build(), objectMapper, "test-key"), 0.9, 0.1, -1.0);
     }
 
     @Test
@@ -62,21 +64,25 @@ class GeminiFaqAnswerDecisionTest {
         FaqMapper mapper = mock(FaqMapper.class);
         float[] vector = new float[1536];
         vector[0] = 1;
-        when(embedding.embed(QUESTION)).thenReturn(vector);
+        when(embedding.embedForResponse(List.of(QUESTION))).thenReturn(EmbeddingFixtures.response(vector, 14));
         when(mapper.search(vector, 3, true)).thenReturn(List.of(incomplete, accepted));
         FaqService search = new FaqService(embedding, mapper, 3, 0.52);
 
         expectScores(0.98, 0.02, 110);
         expectScores(0.90, 0.96, 132);
-        FaqAnswerDecision decision = service.evaluate(QUESTION, search.search(QUESTION), CONTEXT);
+        FaqSearchResult found = search.search(QUESTION);
+        FaqAnswerDecision decision = service.evaluate(QUESTION, found.matches(), CONTEXT);
 
         server.verify();
+        assertThat(found.embeddingTokens()).isEqualTo(14L);
         assertThat(decision.status()).isEqualTo(FaqAnswerDecisionStatus.ACCEPTED);
         assertThat(decision.selectedFaq()).isSameAs(accepted);
         assertThat(decision.selectedScores().sameTarget()).isEqualTo(0.90);
         assertThat(decision.model()).isEqualTo("gemini-decision-1");
         assertThat(decision.latencyMillis()).isNotNegative();
         assertThat(decision.totalTokens()).isEqualTo(242L);
+        assertThat(decision.score()).isEqualTo(0.90);
+        assertThat(decision.calls()).isEqualTo(2);
     }
 
     @Test
@@ -89,13 +95,20 @@ class GeminiFaqAnswerDecisionTest {
         server.verify();
         assertThat(decision.status()).isEqualTo(FaqAnswerDecisionStatus.REJECTED);
         assertThat(decision.selectedFaq()).isNull();
+        // 채택된 후보가 없으면 점수를 받은 후보 중 가장 높은 점수(후보마다 두 점수 중 낮은 쪽)를 남긴다.
+        assertThat(decision.score()).isEqualTo(0.1);
+        assertThat(decision.calls()).isEqualTo(2);
+        assertThat(decision.totalTokens()).isEqualTo(200L);
     }
 
     @Test
     void uncertainScoreReturnsUndetermined() {
         expectScores(0.8, 0.95, 100);
-        assertThat(service.evaluate(QUESTION, List.of(faq("질문", "답")), CONTEXT).status())
-                .isEqualTo(FaqAnswerDecisionStatus.UNDETERMINED);
+        FaqAnswerDecision decision = service.evaluate(QUESTION, List.of(faq("질문", "답")), CONTEXT);
+
+        assertThat(decision.status()).isEqualTo(FaqAnswerDecisionStatus.UNDETERMINED);
+        assertThat(decision.score()).isEqualTo(0.8);
+        assertThat(decision.calls()).isEqualTo(1);
         server.verify();
     }
 
@@ -106,10 +119,32 @@ class GeminiFaqAnswerDecisionTest {
                 .andRespond(withSuccess("{\"answers\":{}}", MediaType.APPLICATION_JSON));
 
         List<FaqMatch> candidates = List.of(faq("질문", "답"));
-        assertThat(service.evaluate(QUESTION, candidates, null).status())
-                .isEqualTo(FaqAnswerDecisionStatus.UNDETERMINED);
-        assertThat(service.evaluate(QUESTION, candidates, null).status())
-                .isEqualTo(FaqAnswerDecisionStatus.UNDETERMINED);
+        FaqAnswerDecision serverError = service.evaluate(QUESTION, candidates, null);
+        FaqAnswerDecision malformed = service.evaluate(QUESTION, candidates, null);
+
+        assertThat(serverError.status()).isEqualTo(FaqAnswerDecisionStatus.UNDETERMINED);
+        assertThat(malformed.status()).isEqualTo(FaqAnswerDecisionStatus.UNDETERMINED);
+        // 응답을 받지 못한 호출도 호출 수에는 잡히고, 점수와 토큰은 알 수 없어 null 이다.
+        assertThat(List.of(serverError, malformed)).allSatisfy(decision -> {
+            assertThat(decision.calls()).isEqualTo(1);
+            assertThat(decision.score()).isNull();
+            assertThat(decision.totalTokens()).isNull();
+        });
+        server.verify();
+    }
+
+    @Test
+    void failedCallAfterAnsweredCandidateKeepsBestScoreAndLeavesTokensUnknown() {
+        expectScores(0.5, 0.6, 100);
+        server.expect(requestTo(GeminiFaqAnswerDecisionClient.ENDPOINT)).andRespond(withServerError());
+
+        FaqAnswerDecision decision =
+                service.evaluate(QUESTION, List.of(faq("질문1", "답1"), faq("질문2", "답2")), CONTEXT);
+
+        assertThat(decision.status()).isEqualTo(FaqAnswerDecisionStatus.UNDETERMINED);
+        assertThat(decision.calls()).isEqualTo(2);
+        assertThat(decision.score()).isEqualTo(0.5);
+        assertThat(decision.totalTokens()).isNull();
         server.verify();
     }
 
@@ -119,6 +154,8 @@ class GeminiFaqAnswerDecisionTest {
 
         assertThat(decision.status()).isEqualTo(FaqAnswerDecisionStatus.REJECTED);
         assertThat(decision.model()).isNull();
+        assertThat(decision.calls()).isZero();
+        assertThat(decision.score()).isNull();
         server.verify();
     }
 
@@ -129,12 +166,13 @@ class GeminiFaqAnswerDecisionTest {
         FaqMapper mapper = mock(FaqMapper.class);
         float[] vector = new float[1536];
         vector[0] = 1;
-        when(embedding.embed(searchCase.question())).thenReturn(vector);
+        when(embedding.embedForResponse(List.of(searchCase.question())))
+                .thenReturn(EmbeddingFixtures.response(vector, null));
         List<FaqMatch> hits = searchCase.hits().stream().map(FaqHit::toMatch).toList();
         when(mapper.search(vector, 3, true)).thenReturn(hits);
         FaqService search = new FaqService(embedding, mapper, 3, 0.52);
 
-        List<FaqMatch> candidates = search.search(searchCase.question());
+        List<FaqMatch> candidates = search.search(searchCase.question()).matches();
         assertThat(candidates).extracting(FaqMatch::getSourceKey)
                 .containsExactlyElementsOf(searchCase.expectedCandidates());
         for (FaqMatch candidate : candidates) {

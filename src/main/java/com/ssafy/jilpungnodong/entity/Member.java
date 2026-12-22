@@ -22,6 +22,8 @@ public class Member extends BaseEntity {
 
     private MemberRole memberRole;
 
+    private int tokenVersion;
+
     public static Member create(String email, String encodedPassword, String nickname) {
         return Member.builder()
                 .email(email)

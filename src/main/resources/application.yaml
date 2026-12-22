@@ -76,16 +76,26 @@ ingest:
   # 임시: 질의회시(행정해석) 출처 이름이 확정되기 전까지 쓰는 값
   case-source-name: moel-labor-portal-ruling
 
-# 임시: 검색 유사도 임계값(1 - cosine distance). 실제 질의로 분포를 본 뒤 확정한다.
+# 검색 유사도 기준(유사도 = 1 - cosine distance). 이 값 미만은 약한 후보로 표시된다. 기준 이상인 결과가 3건(limit 이 더 작으면 limit 건)에 못 미치면
+# search_rulings 는 상위 결과를 그 건수까지 그대로, search_cases 는 바닥(counsel-case-similarity-floor) 이상인 것만 그 건수까지 반환한다.
+# 2026-12 바꿔 말하기 20문항과 질의회시 6문항의 유사도 분포로 정했다.
 search:
+  # 현재 검색 필터로 쓰지 않는다.
   faq-similarity-threshold: 0.80
+  # search_rulings(질의회시)가 기준 충족으로 보는 유사도
   case-similarity-threshold: 0.60
+  # search_cases(상담 문답)가 기준 충족으로 보는 유사도
+  counsel-case-similarity-threshold: 0.70
+  # search_cases 가 기준 미만 결과를 채울 때 이 유사도 미만은 반환하지 않는다(결과가 0건일 수 있다). counsel-case-similarity-threshold 이하여야 한다
+  counsel-case-similarity-floor: 0.60
 
 faq:
   decision:
     provider: ${FAQ_DECISION_PROVIDER:gemini}
     acceptance-threshold: 0.90
     rejection-threshold: 0.10
+    # 후보 1위의 벡터 유사도가 이 값보다 낮으면 판정 모델을 부르지 않고 바로 LLM 경로로 간다(-1이면 항상 판정한다).
+    minimum-similarity: ${FAQ_DECISION_MINIMUM_SIMILARITY:0.55}
     timeout: 5s
     gemini:
       api-key: ${GEMINI_API_KEY:}
@@ -95,4 +105,7 @@ faq:
 
 app:
   chat:
+    room-title:
+      llm-enabled: true
+      timeout: 5s
     answer-mode: ${CHAT_ANSWER_MODE:baseline}

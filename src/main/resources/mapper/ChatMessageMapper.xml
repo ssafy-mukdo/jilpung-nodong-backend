@@ -10,6 +10,12 @@
         FROM chat_message
         WHERE message_id = #{messageId}
     </select>
+    <!-- 기준 메시지보다 먼저 만들어진 사용자 메시지 수. 0 이면 기준 메시지가 방의 첫 질문이다(나중에 온 질문은 세지 않는다). -->
+    <select id="countUserMessagesBefore" resultType="long">
+        SELECT COUNT(*)
+        FROM chat_message
+        WHERE room_id = #{roomId} AND message_role = 'USER' AND message_id &lt; #{messageId}
+    </select>
     <select id="findBeforeCursorByRoomId" resultType="com.ssafy.jilpungnodong.entity.ChatMessage">
         SELECT message_id, room_id, reply_to_message_id, message_role, content, sources, created_at
         FROM chat_message

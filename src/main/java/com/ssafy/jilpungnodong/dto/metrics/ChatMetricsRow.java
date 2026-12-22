@@ -41,4 +41,6 @@ public class ChatMetricsRow {
     private Long latencyMs;
 
     private Instant createdAt;
+
+    private String errorCode;
 }

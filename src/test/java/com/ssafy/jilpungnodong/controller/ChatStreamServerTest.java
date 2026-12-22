@@ -284,6 +284,8 @@ class ChatStreamServerTest {
 
                 ChatMetricsResult result = awaitSingleFinish();
                 assertThat(result.status()).isEqualTo(MetricsStatus.FAILED);
+                // 오류 이벤트를 보내지 않고 연결만 닫는 경로라 오류 코드는 남기지 않는다.
+                assertThat(result.errorCode()).isNull();
                 assertThat(result.responseType()).isEqualTo(MetricsResponseType.LLM);
                 assertThat(result.llmCallCount()).isEqualTo(1);
             }
@@ -328,7 +330,7 @@ class ChatStreamServerTest {
 
     private String token() {
         when(members.findById(MEMBER_ID)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
-        return jwt.issue(MEMBER_ID).accessToken();
+        return jwt.issue(MEMBER_ID, 0).accessToken();
     }
 
     private void stubQuestion() {

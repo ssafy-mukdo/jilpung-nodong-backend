@@ -62,7 +62,7 @@ class AdminMetricsApiTest {
 
     private static final Set<String> ITEM_FIELDS = Set.of(
             "requestId", "responseType", "status", "faqSimilarity", "jevResult", "llmCallCount",
-            "inputTokens", "outputTokens", "embeddingTokens", "modelUsage", "latencyMs", "createdAt");
+            "inputTokens", "outputTokens", "embeddingTokens", "modelUsage", "latencyMs", "createdAt", "errorCode");
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -90,8 +90,8 @@ class AdminMetricsApiTest {
                 "INSERT INTO chat_message (room_id, message_role, content) VALUES (?, 'USER', '비밀-질문-본문') "
                         + "RETURNING message_id",
                 Long.class, roomId);
-        adminToken = provider.issue(adminId).accessToken();
-        userToken = provider.issue(userId).accessToken();
+        adminToken = provider.issue(adminId, 0).accessToken();
+        userToken = provider.issue(userId, 0).accessToken();
     }
 
     @AfterEach
@@ -344,11 +344,12 @@ class AdminMetricsApiTest {
                 .usage("{\"calls\":[{\"model\":\"m1\",\"inputTokens\":100,\"outputTokens\":50}]}")
                 .jevMetrics("{\"secret\":\"jev-secret-value\"}").message(userMessageId));
         UUID running = save(seed(BASE.plusSeconds(1), "RUNNING").message(userMessageId));
+        UUID failed = save(seed(BASE, "FAILED").type("LLM").errorCode("TOOL_UNAVAILABLE").message(userMessageId));
 
         MvcBody body = bodyOf(REQUESTS, "from", FROM, "to", TO);
         JsonNode content = body.data().get("content");
 
-        assertThat(content).hasSize(2);
+        assertThat(content).hasSize(3);
         for (JsonNode item : content) {
             assertThat(item.propertyNames()).containsExactlyInAnyOrderElementsOf(ITEM_FIELDS);
         }
@@ -367,6 +368,7 @@ class AdminMetricsApiTest {
         // 문자열로 한 번 더 감싼 JSON 이 아니라 JSON 객체 그대로여야 한다
         assertThat(first.get("modelUsage").isObject()).isTrue();
         assertThat(first.get("modelUsage").get("calls").get(0).get("model").asString()).isEqualTo("m1");
+        assertThat(first.get("errorCode").isNull()).isTrue();
 
         JsonNode second = content.get(1);
         assertThat(second.get("requestId").asString()).isEqualTo(running.toString());
@@ -376,6 +378,12 @@ class AdminMetricsApiTest {
         assertThat(second.get("latencyMs").isNull()).isTrue();
         assertThat(second.get("inputTokens").isNull()).isTrue();
         assertThat(second.get("llmCallCount").asInt()).isZero();
+        assertThat(second.get("errorCode").isNull()).isTrue();
+
+        JsonNode third = content.get(2);
+        assertThat(third.get("requestId").asString()).isEqualTo(failed.toString());
+        assertThat(third.get("status").asString()).isEqualTo("FAILED");
+        assertThat(third.get("errorCode").asString()).isEqualTo("TOOL_UNAVAILABLE");
 
         for (String forbidden : List.of("jev-secret-value", "비밀-질문-본문", "jevMetrics", "jev_metrics",
                 "userMessageId", "user_message_id", "memberId", "roomId", "email", "nickname")) {
@@ -719,11 +727,12 @@ class AdminMetricsApiTest {
         jdbc.update(
                 "INSERT INTO chat_metrics (request_id, user_message_id, response_type, faq_similarity, jev_result, "
                         + "llm_call_count, input_tokens, output_tokens, embedding_tokens, jev_metrics, model_usage, "
-                        + "latency_ms, status, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?)",
+                        + "latency_ms, status, created_at, error_code) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?)",
                 seed.requestId, seed.userMessageId, seed.responseType, seed.faqSimilarity, seed.jevResult,
                 seed.llmCallCount, seed.inputTokens, seed.outputTokens, seed.embeddingTokens, seed.jevMetrics,
-                seed.modelUsage, seed.latencyMs, seed.status, OffsetDateTime.ofInstant(seed.createdAt, ZoneOffset.UTC));
+                seed.modelUsage, seed.latencyMs, seed.status, OffsetDateTime.ofInstant(seed.createdAt, ZoneOffset.UTC),
+                seed.errorCode);
         return seed.requestId;
     }
 
@@ -747,6 +756,7 @@ class AdminMetricsApiTest {
         private String modelUsage;
         private Long latencyMs;
         private Long userMessageId;
+        private String errorCode;
 
         private Seed(Instant createdAt, String status) {
             this.createdAt = createdAt;
@@ -801,6 +811,11 @@ class AdminMetricsApiTest {
 
         Seed message(Long value) {
             this.userMessageId = value;
+            return this;
+        }
+
+        Seed errorCode(String value) {
+            this.errorCode = value;
             return this;
         }
     }

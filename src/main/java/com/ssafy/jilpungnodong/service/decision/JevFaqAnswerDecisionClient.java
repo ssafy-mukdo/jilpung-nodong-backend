@@ -58,7 +58,7 @@ public class JevFaqAnswerDecisionClient implements FaqAnswerDecisionClient {
     @Override
     public Optional<FaqAnswerScores> score(String question, FaqMatch candidate, String conversationContext) {
         if (apiKey.isBlank()) {
-            return Optional.empty();
+            return FaqDecisionFailureLog.failed(model, candidate, FaqDecisionFailureLog.KEY_MISSING);
         }
 
         try {
@@ -70,9 +70,13 @@ public class JevFaqAnswerDecisionClient implements FaqAnswerDecisionClient {
                     .body(Map.of("model", model, "state", input, "questions", QUESTIONS))
                     .retrieve()
                     .body(JsonNode.class);
-            return FaqDecisionRequest.readScores(response, true);
+            Optional<FaqAnswerScores> scores = FaqDecisionRequest.readScores(response, true);
+            if (scores.isEmpty()) {
+                return FaqDecisionFailureLog.failed(model, candidate, FaqDecisionFailureLog.INVALID_RESPONSE);
+            }
+            return scores;
         } catch (RestClientException | JacksonException | IllegalArgumentException exception) {
-            return Optional.empty();
+            return FaqDecisionFailureLog.failed(model, candidate, exception);
         }
     }
 }

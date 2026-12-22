@@ -348,10 +348,10 @@ class AuthApiTest {
         mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + expired))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("ACCESS_TOKEN_EXPIRED"));
-        String valid = provider.issue(id).accessToken();
+        String valid = provider.issue(id, 0).accessToken();
         mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer x" + valid))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.success").value(false));
-        String nonexistent = provider.issue(Long.MAX_VALUE).accessToken();
+        String nonexistent = provider.issue(Long.MAX_VALUE, 0).accessToken();
         mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + nonexistent))
                 .andExpect(status().isUnauthorized());
     }
@@ -430,8 +430,58 @@ class AuthApiTest {
                 .andExpect(status().isNoContent());
         mvc.perform(post("/api/v1/auth/refresh").cookie(cookie).header("X-Requested-With", "XMLHttpRequest"))
                 .andExpect(status().isUnauthorized());
-        // 차단 목록 미사용 정책: 기존 Access Token은 로그아웃 후에도 만료까지 유효하다.
-        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + access(login)))
+    }
+
+    @Test
+    @DisplayName("로그아웃 전에 발급된 Access Token은 인증 단계에서 401로 거절한다")
+    void logoutInvalidatesIssuedAccessToken() throws Exception {
+        String email = register();
+        long id = members.findByEmail(email).getMemberId();
+        MvcResult login = login(email);
+        String token = access(login);
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        assertThat(members.findById(id).getTokenVersion()).isZero();
+
+        mvc.perform(post("/api/v1/auth/logout").cookie(refreshCookie(login))
+                        .header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isNoContent());
+
+        assertThat(members.findById(id).getTokenVersion()).isEqualTo(1);
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName("로그아웃 직후 같은 초에 다시 로그인해도 첫 토큰만 거절하고 새 토큰은 허용한다")
+    void reloginAfterLogoutRejectsOnlyPreviousToken() throws Exception {
+        String email = register();
+        MvcResult first = login(email);
+        String firstToken = access(first);
+        mvc.perform(post("/api/v1/auth/logout").cookie(refreshCookie(first))
+                        .header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isNoContent());
+        String secondToken = access(login(email));
+
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + firstToken))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + secondToken))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Refresh 쿠키 없는 로그아웃은 회원을 식별하지 못해 204만 반환하고 Access Token은 유효하다")
+    void logoutWithoutRefreshCookieCannotIdentifyMember() throws Exception {
+        String email = register();
+        long id = members.findByEmail(email).getMemberId();
+        String token = access(login(email));
+
+        mvc.perform(post("/api/v1/auth/logout").header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isNoContent());
+
+        assertThat(members.findById(id).getTokenVersion()).isZero();
+        mvc.perform(get("/api/v1/members/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
     }
 

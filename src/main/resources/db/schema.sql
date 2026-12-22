@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS member (
     nickname VARCHAR(20) NOT NULL,
     password VARCHAR(255) NOT NULL,
     member_role VARCHAR(16) NOT NULL DEFAULT 'USER' CHECK (member_role IN ('USER', 'ADMIN')),
+    token_version INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -56,6 +57,15 @@ CREATE INDEX IF NOT EXISTS idx_chat_message_room_created
 -- response_type 은 모델을 한 번도 부르지 않은 채 끝난 요청이면 NULL 이다.
 -- 토큰 수는 모든 모델 호출이 사용량을 보고했을 때만 합계가 들어가고, 아니면 NULL 이다(0 으로 채우지 않는다).
 -- model_usage 는 {"calls": [{"model": ..., "inputTokens": ..., "outputTokens": ...}]} 모양이다.
+-- faq_similarity, jev_result, embedding_tokens, jev_metrics 는 optimized 모드에서 FAQ 판정을 거친 요청만 채운다.
+-- faq_similarity 는 판정 점수(채택된 후보의 점수, 없으면 점수를 받은 후보 중 최고 점수), jev_result 는 판정 결과,
+-- embedding_tokens 는 FAQ 후보 검색의 임베딩 토큰이다. 요청이 실패하거나 취소돼도 그때까지 알게 된 값은 남는다.
+-- jev_result 가 SKIPPED 이면 후보 1위의 벡터 유사도가 기준(faq.decision.minimum-similarity)보다 낮아 판정을 부르지 않은 것이고,
+-- 이때 faq_similarity 는 판정 점수가 아니라 후보 1위의 벡터 유사도이다.
+-- jev_metrics 는 {"calls": 판정 호출 수, "totalTokens": 판정 토큰 합} 모양이다.
+-- 호출 하나라도 사용량이 없으면 totalTokens 는 null 이다.
+-- error_code 는 error 이벤트로 끝난 요청이 클라이언트에 보낸 ErrorCode 이름이다(예: TOOL_UNAVAILABLE, AI_UNAVAILABLE).
+-- 성공, 취소, 연결 최대 유지 시간 초과로 서버가 닫은 요청은 null 이다.
 CREATE TABLE IF NOT EXISTS chat_metrics (
     request_id UUID PRIMARY KEY,
     user_message_id BIGINT REFERENCES chat_message(message_id) ON DELETE SET NULL,
@@ -70,7 +80,8 @@ CREATE TABLE IF NOT EXISTS chat_metrics (
     model_usage JSONB,
     latency_ms BIGINT,
     status VARCHAR(16) NOT NULL CHECK (status IN ('RUNNING', 'SUCCESS', 'FAILED', 'CANCELLED')),
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    error_code VARCHAR(32)
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_metrics_created

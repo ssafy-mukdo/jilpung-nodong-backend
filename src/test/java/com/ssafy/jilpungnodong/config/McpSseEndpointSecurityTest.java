@@ -47,7 +47,7 @@ class McpSseEndpointSecurityTest {
 
     private String userJwt() {
         when(members.findById(7L)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
-        return "Bearer " + jwt.issue(7L).accessToken();
+        return "Bearer " + jwt.issue(7L, 0).accessToken();
     }
 
     @Test

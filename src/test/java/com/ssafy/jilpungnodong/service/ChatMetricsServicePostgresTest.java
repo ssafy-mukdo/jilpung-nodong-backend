@@ -113,7 +113,31 @@ class ChatMetricsServicePostgresTest {
         assertThat(row.get("jev_result")).isNull();
         assertThat(row.get("embedding_tokens")).isNull();
         assertThat(row.get("jev_metrics")).isNull();
+        assertThat(row.get("error_code")).isNull();
         assertThat(storedCreatedAt()).isEqualTo(createdAt);
+    }
+
+    @Test
+    @DisplayName("start 뒤 finish 는 결과에 실린 오류 코드를 error_code 로 갱신한다")
+    void finishStoresErrorCodeOnRunningRow() {
+        metrics.start(requestId, userMessageId, createdAt);
+
+        metrics.finish(requestId, userMessageId,
+                result(MetricsStatus.FAILED, new LlmUsageLedger(), 5).withErrorCode("TOOL_UNAVAILABLE"));
+
+        Map<String, Object> row = row();
+        assertThat(row.get("status")).isEqualTo("FAILED");
+        assertThat(row.get("error_code")).isEqualTo("TOOL_UNAVAILABLE");
+    }
+
+    @Test
+    @DisplayName("start 없이 finish 해도 새로 넣는 행에 오류 코드가 남는다")
+    void finishWithoutStartStoresErrorCode() {
+        metrics.finish(requestId, userMessageId,
+                result(MetricsStatus.FAILED, new LlmUsageLedger(), 5).withErrorCode("AI_UNAVAILABLE"));
+
+        assertThat(count()).isEqualTo(1);
+        assertThat(row().get("error_code")).isEqualTo("AI_UNAVAILABLE");
     }
 
     @Test
@@ -254,7 +278,7 @@ class ChatMetricsServicePostgresTest {
     void finishSwallowsConstraintViolationOnUpdate() {
         metrics.start(requestId, userMessageId, createdAt);
         ChatMetricsResult invalid = new ChatMetricsResult(
-                MetricsStatus.SUCCESS, null, null, null, -1, null, null, null, null, null, 1, createdAt);
+                MetricsStatus.SUCCESS, null, null, null, -1, null, null, null, null, null, 1, createdAt, null);
 
         assertThatCode(() -> metrics.finish(requestId, userMessageId, invalid)).doesNotThrowAnyException();
 
@@ -265,7 +289,7 @@ class ChatMetricsServicePostgresTest {
     @DisplayName("행을 새로 넣다가 제약에 걸려도 finish 는 예외를 던지지 않는다")
     void finishSwallowsConstraintViolationOnInsert() {
         ChatMetricsResult invalid = new ChatMetricsResult(
-                MetricsStatus.SUCCESS, null, null, null, -1, null, null, null, null, null, 1, createdAt);
+                MetricsStatus.SUCCESS, null, null, null, -1, null, null, null, null, null, 1, createdAt, null);
 
         assertThatCode(() -> metrics.finish(requestId, userMessageId, invalid)).doesNotThrowAnyException();
 

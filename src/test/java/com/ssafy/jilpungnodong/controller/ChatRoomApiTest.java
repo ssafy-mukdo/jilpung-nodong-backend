@@ -1,6 +1,7 @@
 package com.ssafy.jilpungnodong.controller;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -41,6 +42,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -87,7 +89,7 @@ class ChatRoomApiTest {
         Member member = Member.create(email, "test-password-hash", "테스트회원");
         members.insert(member);
         memberId = member.getMemberId();
-        accessToken = tokenProvider.issue(memberId).accessToken();
+        accessToken = tokenProvider.issue(memberId, 0).accessToken();
     }
 
     @AfterEach
@@ -369,6 +371,44 @@ class ChatRoomApiTest {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM chat_message WHERE room_id = ? AND message_role = 'ASSISTANT'", Long.class, roomId))
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("기본 제목인 방의 첫 질문은 제목을 자동 설정하고, 두 번째 질문은 제목을 바꾸지 않는다")
+    void assignsTitleFromFirstQuestionOnly() throws Exception {
+        long roomId = createRoom(memberId, "새 상담");
+        String first = "연차 수당은 어떻게 계산하나요?";
+        String second = "퇴직금은 언제 받나요?";
+        when(mcpChat.stream(roomId, memberId, first))
+                .thenReturn(new AssistantStream(Flux.just("첫 답변"), new SourceCollector()));
+        when(mcpChat.stream(roomId, memberId, second))
+                .thenReturn(new AssistantStream(Flux.just("둘째 답변"), new SourceCollector()));
+
+        List<SseEvent> firstEvents = SseTestSupport.parse(streamBody(roomId, json.writeValueAsString(java.util.Map.of("content", first))));
+
+        // 테스트에서는 모델 대신 질문을 잘라 쓰는 대체 제목 생성기가 쓰인다(app.chat.room-title.llm-enabled=false).
+        // 이 질문은 30자보다 짧아 그대로 제목이 된다. 제목 생성은 응답과 별개로 백그라운드에서 끝난다.
+        assertThat(firstEvents).extracting(SseEvent::name).containsExactly("meta", "delta", "done");
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(titleOf(roomId)).isEqualTo(first));
+
+        SseTestSupport.parse(streamBody(roomId, json.writeValueAsString(java.util.Map.of("content", second))));
+
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(titleOf(roomId)).isEqualTo(first));
+    }
+
+    @Test
+    @DisplayName("사용자가 제목을 정한 방의 첫 질문은 제목을 바꾸지 않는다")
+    void keepsUserTitleOnFirstQuestion() throws Exception {
+        long roomId = createRoom(memberId, "내가 정한 제목");
+        String question = "연차 수당은 어떻게 계산하나요?";
+        when(mcpChat.stream(roomId, memberId, question))
+                .thenReturn(new AssistantStream(Flux.just("답변"), new SourceCollector()));
+
+        SseTestSupport.parse(streamBody(roomId, json.writeValueAsString(java.util.Map.of("content", question))));
+
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(titleOf(roomId)).isEqualTo("내가 정한 제목"));
     }
 
     @Test
@@ -870,6 +910,10 @@ class ChatRoomApiTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(exception -> assertThat(((BusinessException) exception).getErrorCode())
                         .isEqualTo(expectedErrorCode));
+    }
+
+    private String titleOf(long roomId) {
+        return jdbc.queryForObject("SELECT title FROM chat_room WHERE room_id = ?", String.class, roomId);
     }
 
     private long createRoom(Long ownerId, String title) {

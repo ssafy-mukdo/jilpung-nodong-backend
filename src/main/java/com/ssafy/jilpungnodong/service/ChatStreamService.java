@@ -10,13 +10,17 @@ import com.ssafy.jilpungnodong.dto.chat.ChatStreamMeta;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
+import com.ssafy.jilpungnodong.dto.faq.FaqRoutingMetrics;
 import com.ssafy.jilpungnodong.dto.metrics.ChatMetricsResult;
+import com.ssafy.jilpungnodong.dto.metrics.JevMetrics;
 import com.ssafy.jilpungnodong.dto.metrics.LlmUsageSummary;
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -36,6 +40,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.concurrent.Queues;
 import tools.jackson.databind.JsonNode;
@@ -55,11 +60,18 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class ChatStreamService {
 
+    /** 제목 작업 전용. 스레드 4개, 스레드마다 대기 100건까지만 받고 넘치면 거절한다. */
+    private static final Scheduler ROOM_TITLE_SCHEDULER =
+            Schedulers.newBoundedElastic(4, 100, "room-title", 60, true);
+
+
     static final int MAX_CONTENT_LENGTH = 2000;
     static final String RESPONSE_TYPE_LLM = "LLM";
+    private static final int MAX_CAUSE_DEPTH = 10;
 
     private final ChatMessageService chatMessageService;
     private final ChatMetricsService chatMetricsService;
+    private final ChatRoomTitleService chatRoomTitleService;
     private final ObjectProvider<McpChatService> mcpChatServiceProvider;
     private final FaqService faqService;
     private final FaqAnswerDecisionService faqAnswerDecisionService;
@@ -75,6 +87,7 @@ public class ChatStreamService {
     public ChatStreamService(
             ChatMessageService chatMessageService,
             ChatMetricsService chatMetricsService,
+            ChatRoomTitleService chatRoomTitleService,
             ObjectProvider<McpChatService> mcpChatServiceProvider,
             FaqService faqService,
             FaqAnswerDecisionService faqAnswerDecisionService,
@@ -85,6 +98,7 @@ public class ChatStreamService {
     ) {
         this.chatMessageService = chatMessageService;
         this.chatMetricsService = chatMetricsService;
+        this.chatRoomTitleService = chatRoomTitleService;
         this.mcpChatServiceProvider = mcpChatServiceProvider;
         this.faqService = faqService;
         this.faqAnswerDecisionService = faqAnswerDecisionService;
@@ -111,16 +125,19 @@ public class ChatStreamService {
         validate(roomId, request);
         chatMessageService.validateRoomAccess(memberId, roomId);
 
-        FaqMatch faq = answerMode == AnswerMode.OPTIMIZED ? findAcceptedFaq(request.content()) : null;
+        FaqRouting routing = answerMode == AnswerMode.OPTIMIZED ? route(request.content()) : null;
+        FaqMatch faq = routing != null ? routing.faq() : null;
         McpChatService mcpChatService = faq == null ? mcpChatServiceProvider.getIfAvailable() : null;
         if (faq == null && mcpChatService == null) {
             throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
         }
 
         ChatMessageResponse question = chatMessageService.createUserMessage(memberId, roomId, request);
+        requestRoomTitle(memberId, roomId, question.messageId(), request.content());
         UUID requestId = UUID.randomUUID();
         MetricsRecorder metrics = new MetricsRecorder(
-                requestId, question.messageId(), startedNanos, acceptedAt, faq != null);
+                requestId, question.messageId(), startedNanos, acceptedAt, faq != null,
+                routing != null ? routing.metrics() : null);
         chatMetricsService.start(requestId, question.messageId(), acceptedAt);
 
         AssistantStream assistant = null;
@@ -148,13 +165,38 @@ public class ChatStreamService {
         }
     }
 
-    private FaqMatch findAcceptedFaq(String question) {
+    /**
+     * FAQ 후보를 찾아 판정한다. 채택된 FAQ 가 없거나 중간에 실패하면 faq 는 null 이다. 실패해도 그때까지 알게 된 임베딩
+     * 토큰은 지표용으로 남긴다.
+     */
+    private FaqRouting route(String question) {
+        FaqRoutingMetrics searched = null;
         try {
-            FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, faqService.search(question), null);
-            return decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
+            FaqSearchResult search = faqService.search(question);
+            searched = FaqRoutingMetrics.searchOnly(search.embeddingTokens());
+            FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, search.matches(), null);
+            FaqMatch accepted = decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
+            return new FaqRouting(
+                    accepted, FaqRoutingMetrics.of(search.embeddingTokens(), decision, search.matches()));
         } catch (RuntimeException exception) {
             log.warn("FAQ routing failed. Trying LLM path. errorType={}", exception.getClass().getSimpleName());
-            return null;
+            return new FaqRouting(null, searched);
+        }
+    }
+
+    /**
+     * 방의 첫 질문이면 제목을 자동으로 붙이도록 백그라운드에 맡긴다. FAQ 경로와 LLM 경로 모두 여기서 한 번만 부른다.
+     * 첫 질문인지 확인하는 조회와 제목 모델 호출은 제목 전용 스케줄러에서 하고, 요청 스레드는 예약만 한다.
+     * 답변 스트림이 쓰는 공용 boundedElastic 과 스레드를 나눠 쓰지 않으므로 제목 작업이 밀려도 답변은 늦어지지 않는다.
+     * 대기열이 차서 예약이 거절돼도 답변 스트림에는 영향을 주지 않는다(제목은 다음 기회에 다시 붙지 않을 뿐이다).
+     */
+    private void requestRoomTitle(Long memberId, long roomId, Long userMessageId, String content) {
+        try {
+            ROOM_TITLE_SCHEDULER.schedule(
+                    () -> chatRoomTitleService.assignIfFirstQuestion(memberId, roomId, userMessageId, content));
+        } catch (RuntimeException exception) {
+            log.warn("Scheduling chat room title failed. roomId={}, errorType={}",
+                    roomId, exception.getClass().getSimpleName());
         }
     }
 
@@ -168,6 +210,9 @@ public class ChatStreamService {
 
     enum AnswerMode {
         BASELINE, OPTIMIZED
+    }
+
+    private record FaqRouting(FaqMatch faq, FaqRoutingMetrics metrics) {
     }
 
     private void validate(long roomId, CreateChatMessageRequest request) {
@@ -187,8 +232,13 @@ public class ChatStreamService {
     /**
      * 요청 하나의 지표를 끝난 결과로 남긴다. 어느 경로로 불려도 요청당 한 번만 기록하고(두 번째부터는 무시), 기록 중의 어떤
      * 실패도 밖으로 던지지 않는다. FAQ 답변으로 응답한 요청은 응답 종류를 FAQ 로 남긴다.
+     * optimized 모드의 요청은 FAQ 후보 검색과 판정에서 알게 된 값(판정 점수와 결과, 임베딩 토큰, 판정 호출 수와 토큰)도
+     * 함께 남기고, 답변이 FAQ 든 모델이든 같다. baseline 은 이 값을 모두 null 로 둔다.
+     * 실패나 취소로 끝나도 그 시점까지 알게 된 값(임베딩 토큰, 판정 값, 이미 보고된 모델 사용량)은 그대로 남긴다.
+     * 스트리밍 모델의 사용량은 보통 마지막 청크에서야 보고되므로 중간에 끊기면 그 호출의 토큰은 알 수 없고, 추정하지 않는다.
      * 지연 시간은 open() 에 들어온 때부터 기록 직전까지다(FAQ 판정 시간을 포함한다). 기록 시점에 시작만 하고 끝나지 않은
      * 모델 호출은 사용량 없이 호출 수에만 잡힌다.
+     * error 이벤트를 보내고 끝나는 경로만 보낸 ErrorCode 이름을 함께 남기고, 그 밖의 경로는 오류 코드를 null 로 둔다.
      */
     private final class MetricsRecorder {
 
@@ -197,19 +247,31 @@ public class ChatStreamService {
         private final long startedNanos;
         private final Instant acceptedAt;
         private final boolean faqAnswer;
+        private final FaqRoutingMetrics routing;
         private final AtomicBoolean recorded = new AtomicBoolean();
 
         MetricsRecorder(
-                UUID requestId, long userMessageId, long startedNanos, Instant acceptedAt, boolean faqAnswer
+                UUID requestId,
+                long userMessageId,
+                long startedNanos,
+                Instant acceptedAt,
+                boolean faqAnswer,
+                FaqRoutingMetrics routing
         ) {
             this.requestId = requestId;
             this.userMessageId = userMessageId;
             this.startedNanos = startedNanos;
             this.acceptedAt = acceptedAt;
             this.faqAnswer = faqAnswer;
+            this.routing = routing;
         }
 
         void record(MetricsStatus status, LlmUsageLedger usage) {
+            record(status, usage, null);
+        }
+
+        /** errorCode 는 error 이벤트로 클라이언트에 보낸 ErrorCode 이름이다. 그 밖의 경로는 null 로 남긴다. */
+        void record(MetricsStatus status, LlmUsageLedger usage, String errorCode) {
             if (!recorded.compareAndSet(false, true)) {
                 return;
             }
@@ -221,9 +283,24 @@ public class ChatStreamService {
                 ChatMetricsResult result = faqAnswer
                         ? ChatMetricsResult.ofFaq(status, summary, modelUsage, latencyMs, acceptedAt)
                         : ChatMetricsResult.ofLlm(status, summary, modelUsage, latencyMs, acceptedAt);
-                chatMetricsService.finish(requestId, userMessageId, result);
+                chatMetricsService.finish(requestId, userMessageId,
+                        result.withRouting(routing, jevMetricsJson()).withErrorCode(errorCode));
             } catch (RuntimeException exception) {
                 log.warn("Recording chat metrics failed. requestId={}", requestId, exception);
+            }
+        }
+
+        private String jevMetricsJson() {
+            if (routing == null || routing.status() == null) {
+                return null;
+            }
+
+            try {
+                return objectMapper.writeValueAsString(
+                        new JevMetrics(routing.decisionCalls(), routing.decisionTokens()));
+            } catch (RuntimeException exception) {
+                log.warn("Serializing decision metrics failed. requestId={}", requestId, exception);
+                return null;
             }
         }
 
@@ -235,6 +312,21 @@ public class ChatStreamService {
                 return null;
             }
         }
+    }
+
+    /**
+     * 오류나 그 원인 체인에 McpToolUnavailableException 이 있는지 본다. 지금 Spring AI 는 예외를 그대로 전달하지만,
+     * 버전이나 중간 연산자가 감싸도 알아보도록 원인을 따라간다. 순환 참조에 대비해 깊이를 제한한다.
+     */
+    private static boolean isToolUnavailable(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof McpToolUnavailableException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     /**
@@ -323,8 +415,11 @@ public class ChatStreamService {
             }
 
             log.warn("Chat stream failed. roomId={}, userMessageId={}", roomId, userMessageId, error);
-            metrics.record(MetricsStatus.FAILED, usage);
-            finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
+            ChatStreamError payload = isToolUnavailable(error)
+                    ? ChatStreamError.toolUnavailable()
+                    : ChatStreamError.of(ErrorCode.AI_UNAVAILABLE);
+            metrics.record(MetricsStatus.FAILED, usage, payload.errorCode());
+            finish("error", payload);
         }
 
         @Override
@@ -336,7 +431,7 @@ public class ChatStreamService {
             String text = answer.toString();
             if (text.isBlank()) {
                 log.warn("Chat stream ended without answer. roomId={}, userMessageId={}", roomId, userMessageId);
-                metrics.record(MetricsStatus.FAILED, usage);
+                metrics.record(MetricsStatus.FAILED, usage, ErrorCode.AI_UNAVAILABLE.name());
                 finish("error", ChatStreamError.of(ErrorCode.AI_UNAVAILABLE));
                 return;
             }
@@ -358,7 +453,7 @@ public class ChatStreamService {
                     log.error("Saving chat answer failed. roomId={}, userMessageId={}",
                             roomId, userMessageId, exception);
                 }
-                metrics.record(MetricsStatus.FAILED, usage);
+                metrics.record(MetricsStatus.FAILED, usage, ErrorCode.INTERNAL_ERROR.name());
                 finish("error", ChatStreamError.of(ErrorCode.INTERNAL_ERROR));
                 return;
             }

@@ -3,6 +3,7 @@ package com.ssafy.jilpungnodong.service;
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
 import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.Member;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.McpInternalToken;
 import com.ssafy.jilpungnodong.security.McpInternalTokenFilter;
@@ -233,7 +234,7 @@ class McpLoopbackIntegrationTest {
     @DisplayName("유효한 사용자 JWT 가 있어도 내부 토큰이 없으면 /mcp 는 401 이다")
     void userJwtWithoutInternalTokenIsRejected() throws Exception {
         when(members.findById(7L)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
-        String bearer = "Bearer " + jwt.issue(7L).accessToken();
+        String bearer = "Bearer " + jwt.issue(7L, 0).accessToken();
 
         // 이 JWT 가 JWT 체인에서는 유효하다는 것을 먼저 확인한다(401 이 아니면 인증된 것). 아니면 아래 401 은 의미가 없다.
         HttpResponse<String> api = http.send(
@@ -341,6 +342,8 @@ class McpLoopbackIntegrationTest {
         verify(accessVerifier).isOwner(101L, 7L);
         verify(counselCaseSearch).search("연차 수당", 2);
         assertThat(result).contains("연차 수당");
+        // 기준값은 search.counsel-case-similarity-threshold(기본 0.70)이고, 문자열 안의 JSON 이라 따옴표가 이스케이프되어 있다.
+        assertThat(result).contains("\\\"similarityThreshold\\\":0.7");
         assertThat(collector.snapshot()).extracting(SourceItem::type, SourceItem::id, SourceItem::sourceName)
                 .containsExactly(tuple("FAQ", 1L, "faq"), tuple("FAQ", 2L, "faq"));
     }
@@ -367,7 +370,7 @@ class McpLoopbackIntegrationTest {
     }
 
     @Test
-    @DisplayName("소유자가 아니면 도구가 오류를 돌려주고 검색은 하지 않으며 출처도 비어 있다")
+    @DisplayName("소유자가 아니면 도구가 오류를 돌려줘 McpToolUnavailableException 으로 끝나고 검색은 하지 않으며 출처도 비어 있다")
     void notOwnerIsRejected() {
         when(accessVerifier.isOwner(101L, 8L)).thenReturn(false);
         SourceCollector collector = new SourceCollector();
@@ -375,7 +378,8 @@ class McpLoopbackIntegrationTest {
         assertThatThrownBy(() -> collecting("search_cases", collector).call(
                 "{\"query\":\"연차 수당\"}",
                 context(101L, 8L)
-        )).isInstanceOf(ToolExecutionException.class)
+        )).isInstanceOf(McpToolUnavailableException.class)
+                .cause().isInstanceOf(ToolExecutionException.class)
                 .hasMessageContaining("접근할 수 없어");
 
         verify(counselCaseSearch, never()).search(anyString(), anyInt());
@@ -383,14 +387,15 @@ class McpLoopbackIntegrationTest {
     }
 
     @Test
-    @DisplayName("roomId/memberId 를 넘기지 않으면 도구가 오류를 돌려주고 소유자 확인도 하지 않는다")
+    @DisplayName("roomId/memberId 를 넘기지 않으면 도구가 오류를 돌려줘 McpToolUnavailableException 으로 끝나고 소유자 확인도 하지 않는다")
     void missingMetaIsRejected() {
         SourceCollector collector = new SourceCollector();
 
         assertThatThrownBy(() -> collecting("search_cases", collector).call(
                 "{\"query\":\"연차 수당\"}",
                 new ToolContext(Map.of())
-        )).isInstanceOf(ToolExecutionException.class);
+        )).isInstanceOf(McpToolUnavailableException.class)
+                .hasCauseInstanceOf(ToolExecutionException.class);
 
         verify(accessVerifier, never()).isOwner(anyLong(), anyLong());
         verify(counselCaseSearch, never()).search(anyString(), anyInt());

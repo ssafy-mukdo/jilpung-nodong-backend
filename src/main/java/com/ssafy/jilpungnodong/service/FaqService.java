@@ -1,11 +1,13 @@
 package com.ssafy.jilpungnodong.service;
 
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.mapper.FaqMapper;
 
 import java.util.List;
 
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -39,17 +41,24 @@ public class FaqService {
         this.minimumSimilarity = minimumSimilarity;
     }
 
-    public List<FaqMatch> search(String question) {
+    public FaqSearchResult search(String question) {
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException("검색할 질문이 비어 있습니다.");
         }
 
-        float[] vector = embeddingModel.embed(question.strip());
+        EmbeddingResponse response = embeddingModel.embedForResponse(List.of(question.strip()));
+        float[] vector = response.getResults().isEmpty() ? null : response.getResults().getFirst().getOutput();
         validateVector(vector);
 
-        return faqMapper.search(vector, topK, true).stream()
+        List<FaqMatch> matches = faqMapper.search(vector, topK, true).stream()
                 .filter(match -> match.getSimilarity() >= minimumSimilarity)
                 .toList();
+        return new FaqSearchResult(matches, embeddingTokens(response));
+    }
+
+    private Long embeddingTokens(EmbeddingResponse response) {
+        Integer totalTokens = response.getMetadata().getUsage().getTotalTokens();
+        return totalTokens == null || totalTokens <= 0 ? null : totalTokens.longValue();
     }
 
     private void validateVector(float[] vector) {

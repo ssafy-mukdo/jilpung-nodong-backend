@@ -66,10 +66,29 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.message").value("서버 오류가 발생했습니다"));
     }
 
+    @Test
+    void unsupportedMethodIsMethodNotAllowedWithAllowHeader() throws Exception {
+        mvc.perform(put("/sample/read-only")).andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string("Allow", "GET"))
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("METHOD_NOT_ALLOWED"))
+                .andExpect(jsonPath("$.message").value("허용되지 않은 요청 방식입니다"));
+    }
+
+    @Test
+    void unknownPathIsNotFound() throws Exception {
+        mvc.perform(get("/sample/none")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("요청한 경로를 찾을 수 없습니다"));
+    }
+
     @RestController
     static class SampleController {
         @GetMapping("/sample")
         ApiResponse<String> success() { return ApiResponse.ok("ok"); }
+        @GetMapping("/sample/read-only")
+        ApiResponse<String> readOnly() { return ApiResponse.ok("ok"); }
         @GetMapping("/sample/business")
         void business() { throw new BusinessException(ErrorCode.FORBIDDEN); }
         @GetMapping("/sample/member-missing")

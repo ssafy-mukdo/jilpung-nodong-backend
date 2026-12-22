@@ -3,6 +3,7 @@ package com.ssafy.jilpungnodong.controller;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
 import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
 import com.ssafy.jilpungnodong.dto.search.FaqMatch;
+import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
 import com.ssafy.jilpungnodong.service.FaqAnswerDecisionService;
 import com.ssafy.jilpungnodong.service.FaqService;
 import com.ssafy.jilpungnodong.dto.chat.AssistantStream;
@@ -16,6 +17,7 @@ import com.ssafy.jilpungnodong.entity.MetricsResponseType;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
+import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 import com.ssafy.jilpungnodong.mapper.MemberMapper;
 import com.ssafy.jilpungnodong.security.jwt.JwtTokenProvider;
 import com.ssafy.jilpungnodong.service.ChatMessageService;
@@ -171,6 +173,7 @@ class ChatStreamApiTest {
 
         // 지표는 meta 의 requestId 로 한 번 시작하고 SUCCESS 로 한 번 끝나며, 호출별 사용량을 합산해 남긴다.
         ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS, events);
+        assertThat(result.errorCode()).isNull();
         assertThat(result.responseType()).isEqualTo(MetricsResponseType.LLM);
         assertThat(result.llmCallCount()).isEqualTo(2);
         assertThat(result.inputTokens()).isEqualTo(28L);
@@ -374,6 +377,8 @@ class ChatStreamApiTest {
         verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
         // 접수된 요청이라 FAILED 로 한 번 남기고, 모델을 한 번도 부르지 않았으므로 응답 종류와 토큰은 비어 있다.
         ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED);
+        // error 이벤트를 보내지 않는 경로라 오류 코드는 남기지 않는다.
+        assertThat(result.errorCode()).isNull();
         assertThat(result.responseType()).isNull();
         assertThat(result.llmCallCount()).isZero();
         assertThat(result.inputTokens()).isNull();
@@ -397,6 +402,7 @@ class ChatStreamApiTest {
         verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
         // 호출은 시작됐지만 사용량이 오기 전에 실패했으므로 응답 종류는 LLM, 토큰은 NULL 이다.
         ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED, events);
+        assertThat(result.errorCode()).isEqualTo("AI_UNAVAILABLE");
         assertThat(result.responseType()).isEqualTo(MetricsResponseType.LLM);
         assertThat(result.llmCallCount()).isEqualTo(1);
         assertThat(result.inputTokens()).isNull();
@@ -413,7 +419,7 @@ class ChatStreamApiTest {
         assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
         assertAiUnavailable(events.get(1));
         verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
-        verifySingleFinish(MetricsStatus.FAILED, events);
+        verifySingleFailure("AI_UNAVAILABLE", events);
     }
 
     @Test
@@ -427,7 +433,7 @@ class ChatStreamApiTest {
         assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
         assertAiUnavailable(events.get(1));
         verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
-        verifySingleFinish(MetricsStatus.FAILED, events);
+        verifySingleFailure("AI_UNAVAILABLE", events);
     }
 
     @Test
@@ -441,7 +447,7 @@ class ChatStreamApiTest {
         assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "delta", "error");
         assertAiUnavailable(events.get(3));
         verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
-        verifySingleFinish(MetricsStatus.FAILED, events);
+        verifySingleFailure("AI_UNAVAILABLE", events);
     }
 
     @Test
@@ -456,10 +462,55 @@ class ChatStreamApiTest {
 
         assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
         JsonNode error = json.readTree(events.get(2).data());
-        assertThat(error.propertyNames()).containsExactly("errorCode", "message");
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message", "actions");
         assertThat(error.get("errorCode").asString()).isEqualTo("INTERNAL_ERROR");
         assertThat(error.get("message").asString()).isEqualTo(ErrorCode.INTERNAL_ERROR.getMessage());
-        verifySingleFinish(MetricsStatus.FAILED, events);
+        assertThat(error.get("actions").isArray()).isTrue();
+        assertThat(error.get("actions")).isEmpty();
+        verifySingleFailure("INTERNAL_ERROR", events);
+    }
+
+    @Test
+    @DisplayName("도구를 쓸 수 없어 스트림이 실패하면 delta 없이 error TOOL_UNAVAILABLE 과 안내 동작으로 끝나고 저장은 없다")
+    void toolUnavailableBeforeAnyDelta() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.error(new McpToolUnavailableException("도구 목록 실패", new IllegalStateException("connect"))));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
+        assertToolUnavailable(events.get(1));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+        verifySingleFailure("TOOL_UNAVAILABLE", events);
+    }
+
+    @Test
+    @DisplayName("McpToolUnavailableException 이 다른 예외의 원인으로 감싸여 와도 error TOOL_UNAVAILABLE 이다")
+    void toolUnavailableWrappedInCause() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.error(new RuntimeException("wrapper",
+                new IllegalStateException("middle", new McpToolUnavailableException("도구 호출 실패", null)))));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
+        assertToolUnavailable(events.get(1));
+        verifySingleFailure("TOOL_UNAVAILABLE", events);
+    }
+
+    @Test
+    @DisplayName("일부 답변이 나간 뒤 도구가 실패해도 error TOOL_UNAVAILABLE 이고 부분 답변은 저장하지 않는다")
+    void toolUnavailableAfterSomeDeltas() throws Exception {
+        stubQuestion();
+        stubAnswer(Flux.concat(Flux.just("일부 답변"),
+                Flux.error(new McpToolUnavailableException("도구 호출 실패", new IllegalStateException("denied")))));
+
+        List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+        assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+        assertToolUnavailable(events.get(2));
+        verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
+        verifySingleFailure("TOOL_UNAVAILABLE", events);
     }
 
     // ----- 연결 끊김 통지 -----
@@ -483,7 +534,7 @@ class ChatStreamApiTest {
         assertThat(cancelled.await(10, TimeUnit.SECONDS)).as("model subscription cancelled").isTrue();
         verify(metrics, timeout(10_000)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
         verify(metrics, after(500).times(1)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
-        verifySingleFinish(MetricsStatus.CANCELLED);
+        assertThat(verifySingleFinish(MetricsStatus.CANCELLED).errorCode()).isNull();
         verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
     }
 
@@ -521,6 +572,7 @@ class ChatStreamApiTest {
         verify(metrics, timeout(10_000)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
         verify(metrics, after(500).times(1)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
         ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS);
+        assertThat(result.errorCode()).isNull();
         assertThat(result.inputTokens()).isEqualTo(8L);
         assertThat(result.outputTokens()).isEqualTo(5L);
         verify(chatMessages).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
@@ -558,7 +610,7 @@ class ChatStreamApiTest {
             assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
             assertAiUnavailable(events.get(2));
             verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
-            verifySingleFinish(MetricsStatus.FAILED, events);
+            verifySingleFailure("AI_UNAVAILABLE", events);
         }
 
         @Test
@@ -572,7 +624,7 @@ class ChatStreamApiTest {
             assertThat(events).extracting(SseEvent::name).containsExactly("meta", "error");
             assertAiUnavailable(events.get(1));
             verify(chatMessages, never()).createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any());
-            verifySingleFinish(MetricsStatus.FAILED, events);
+            verifySingleFailure("AI_UNAVAILABLE", events);
         }
     }
 
@@ -580,7 +632,7 @@ class ChatStreamApiTest {
 
     private String bearer() {
         when(members.findById(MEMBER_ID)).thenReturn(Member.create("user@example.com", "encoded", "테스트회원"));
-        return "Bearer " + jwt.issue(MEMBER_ID).accessToken();
+        return "Bearer " + jwt.issue(MEMBER_ID, 0).accessToken();
     }
 
     @Nested
@@ -589,13 +641,7 @@ class ChatStreamApiTest {
 
         @Test
         void acceptedFaqUsesSharedStreamAndSavesSources() throws Exception {
-            FaqMatch faq = org.mockito.Mockito.mock(FaqMatch.class);
-            when(faq.getFaqId()).thenReturn(5L);
-            when(faq.getTitle()).thenReturn("연차 사용");
-            when(faq.getAnswer()).thenReturn("FAQ 답변");
-            when(faqSearch.search(QUESTION)).thenReturn(List.of(faq));
-            when(faqDecision.evaluate(QUESTION, List.of(faq), null))
-                    .thenReturn(new FaqAnswerDecision(FaqAnswerDecisionStatus.ACCEPTED, faq, null, null, 0, null));
+            acceptedFaq();
             stubQuestion();
             when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
                     .thenReturn(assistantMessage());
@@ -620,14 +666,21 @@ class ChatStreamApiTest {
             assertThat(result.llmCallCount()).isZero();
             assertThat(result.inputTokens()).isNull();
             assertThat(result.outputTokens()).isNull();
+            // 판정 점수와 결과, 후보 검색 임베딩 토큰, 판정 호출 수와 토큰이 함께 남는다.
+            assertThat(result.faqSimilarity()).isEqualTo(0.93);
+            assertThat(result.jevResult()).isEqualTo("ACCEPTED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":2,"totalTokens":242}"""));
         }
 
         @ParameterizedTest
         @EnumSource(
                 value = FaqAnswerDecisionStatus.class, names = {"REJECTED", "UNDETERMINED"})
         void unacceptedFaqFallsBackWithOriginalQuestion(FaqAnswerDecisionStatus status) throws Exception {
+            stubSearch(14L);
             when(faqDecision.evaluate(QUESTION, List.of(), null))
-                    .thenReturn(new FaqAnswerDecision(status, null, null, null, 0, null));
+                    .thenReturn(new FaqAnswerDecision(status, null, null, null, 0, 120L, 0.55, 1));
             stubQuestion();
             stubAnswer(Flux.just("LLM 답변"));
             when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
@@ -639,8 +692,242 @@ class ChatStreamApiTest {
             verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
             verify(chatMessages).createUserMessage(eq(MEMBER_ID), eq(ROOM_ID), any());
             // 목 스트림은 모델 호출을 기록하지 않아 응답 종류가 비어 있다. FAQ 로 남지 않는 것만 확인한다.
-            assertThat(verifySingleFinish(MetricsStatus.SUCCESS, events).responseType())
-                    .isNotEqualTo(MetricsResponseType.FAQ);
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS, events);
+            assertThat(result.responseType()).isNotEqualTo(MetricsResponseType.FAQ);
+            // 모델 경로로 답해도 판정 값은 같은 요청의 지표에 남는다.
+            assertThat(result.faqSimilarity()).isEqualTo(0.55);
+            assertThat(result.jevResult()).isEqualTo(status.name());
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":120}"""));
+        }
+
+        @Test
+        @DisplayName("판정을 건너뛰면 LLM 경로로 답하고 지표에는 후보 1위의 유사도와 SKIPPED 가 남는다")
+        void skippedDecisionFallsBackAndKeepsTopSimilarity() throws Exception {
+            FaqMatch lowTop = org.mockito.Mockito.mock(FaqMatch.class);
+            when(lowTop.getSimilarity()).thenReturn(0.42);
+            when(faqSearch.search(QUESTION)).thenReturn(new FaqSearchResult(List.of(lowTop), 14L));
+            when(faqDecision.evaluate(QUESTION, List.of(lowTop), null)).thenReturn(
+                    new FaqAnswerDecision(FaqAnswerDecisionStatus.SKIPPED, null, null, null, 0, 0L, null, 0));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "done");
+            assertThat(deltaTexts(events)).containsExactly("LLM 답변");
+            verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS, events);
+            assertThat(result.responseType()).isNotEqualTo(MetricsResponseType.FAQ);
+            // 판정 점수는 없지만 후보 1위의 벡터 유사도와 임베딩 토큰은 남고, 판정 호출과 토큰은 0 으로 구분된다.
+            assertThat(result.faqSimilarity()).isEqualTo(0.42);
+            assertThat(result.jevResult()).isEqualTo("SKIPPED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":0,"totalTokens":0}"""));
+        }
+
+        @Test
+        @DisplayName("판정 호출의 토큰을 알 수 없으면 jev_metrics 의 totalTokens 는 null 이다")
+        void unknownDecisionTokensStayNull() throws Exception {
+            stubSearch(null);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(
+                    new FaqAnswerDecision(FaqAnswerDecisionStatus.UNDETERMINED, null, null, null, 0, null, null, 1));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            streamBody(REQUEST_BODY);
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS);
+            assertThat(result.faqSimilarity()).isNull();
+            assertThat(result.jevResult()).isEqualTo("UNDETERMINED");
+            assertThat(result.embeddingTokens()).isNull();
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":null}"""));
+        }
+
+        @Test
+        @DisplayName("판정 중 예외가 나도 검색에서 얻은 임베딩 토큰은 남기고 판정 값은 비운다")
+        void decisionFailureKeepsEmbeddingTokens() throws Exception {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenThrow(new IllegalStateException("boom"));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            streamBody(REQUEST_BODY);
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS);
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(result.faqSimilarity()).isNull();
+            assertThat(result.jevResult()).isNull();
+            assertThat(result.jevMetrics()).isNull();
+        }
+
+        @Test
+        @DisplayName("후보 검색이 실패하면 FAQ 판정 값은 모두 null 이고 모델 경로로 답한다")
+        void searchFailureLeavesRoutingMetricsNull() throws Exception {
+            when(faqSearch.search(QUESTION)).thenThrow(new IllegalStateException("embedding down"));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            streamBody(REQUEST_BODY);
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS);
+            assertThat(result.faqSimilarity()).isNull();
+            assertThat(result.jevResult()).isNull();
+            assertThat(result.embeddingTokens()).isNull();
+            assertThat(result.jevMetrics()).isNull();
+            verifyNoInteractions(faqDecision);
+        }
+
+        @Test
+        @DisplayName("연결이 끊겨 CANCELLED 로 끝나도 이미 알게 된 임베딩과 판정 값을 남긴다")
+        void cancelledRequestKeepsRoutingMetrics() throws Exception {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.REJECTED, null, null, null, 0, 120L, 0.55, 1));
+            stubQuestion();
+            CountDownLatch cancelled = new CountDownLatch(1);
+            stubAnswer(Flux.concat(Flux.just("일부"), Flux.never()).doOnCancel(cancelled::countDown));
+
+            MvcResult started = mvc.perform(ask(REQUEST_BODY, bearer()))
+                    .andExpect(request().asyncStarted())
+                    .andReturn();
+            await().atMost(Duration.ofSeconds(10)).until(() ->
+                    started.getResponse().getContentAsString(StandardCharsets.UTF_8).contains("event:delta"));
+
+            notifyDisconnect(started);
+
+            assertThat(cancelled.await(10, TimeUnit.SECONDS)).as("model subscription cancelled").isTrue();
+            verify(metrics, timeout(10_000)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
+            verify(metrics, after(500).times(1))
+                    .finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.CANCELLED);
+            assertThat(result.faqSimilarity()).isEqualTo(0.55);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":120}"""));
+            // 모델 사용량은 스트림 끝에서야 보고되므로 취소 시점에 알 수 없는 값은 추정하지 않고 비워 둔다.
+            assertThat(result.inputTokens()).isNull();
+            assertThat(result.outputTokens()).isNull();
+        }
+
+        @Test
+        @DisplayName("모델 스트림이 오류로 끝나 FAILED 여도 임베딩과 판정 값을 남긴다")
+        void failedRequestKeepsRoutingMetrics() throws Exception {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.UNDETERMINED, null, null, null, 0, null, 0.8, 1));
+            stubQuestion();
+            stubAnswer(Flux.concat(Flux.just("일부"), Flux.error(new IllegalStateException("model down"))));
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "error");
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED, events);
+            assertThat(result.errorCode()).isEqualTo("AI_UNAVAILABLE");
+            assertThat(result.faqSimilarity()).isEqualTo(0.8);
+            assertThat(result.jevResult()).isEqualTo("UNDETERMINED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":null}"""));
+        }
+
+        @Test
+        @DisplayName("취소 시점에 일부 호출만 사용량을 보고했으면 토큰 합은 비우고 호출별 내역과 판정 값은 남긴다")
+        void cancelledWithPartialModelUsageKeepsKnownValuesOnly() throws Exception {
+            stubRejectedDecision();
+            stubQuestion();
+            LlmUsageLedger ledger = new LlmUsageLedger();
+            LlmUsageFixtures.reported(ledger, "gpt-test", 8, 5);
+            LlmUsageFixtures.started(ledger);
+            CountDownLatch cancelled = new CountDownLatch(1);
+            stubAnswerWithUsage(Flux.concat(Flux.just("일부"), Flux.never()).doOnCancel(cancelled::countDown), ledger);
+
+            MvcResult started = mvc.perform(ask(REQUEST_BODY, bearer()))
+                    .andExpect(request().asyncStarted())
+                    .andReturn();
+            await().atMost(Duration.ofSeconds(10)).until(() ->
+                    started.getResponse().getContentAsString(StandardCharsets.UTF_8).contains("event:delta"));
+
+            notifyDisconnect(started);
+
+            assertThat(cancelled.await(10, TimeUnit.SECONDS)).as("model subscription cancelled").isTrue();
+            verify(metrics, timeout(10_000)).finish(any(UUID.class), eq(USER_MESSAGE_ID), any(ChatMetricsResult.class));
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.CANCELLED);
+            assertThat(result.llmCallCount()).isEqualTo(2);
+            assertThat(result.inputTokens()).isNull();
+            assertThat(result.outputTokens()).isNull();
+            assertThat(result.modelUsage()).contains("\"inputTokens\":8").contains("\"outputTokens\":5");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+        }
+
+        @Test
+        @DisplayName("모델 사용량이 모두 보고된 뒤 실패하면 토큰 합과 판정 값을 함께 남긴다")
+        void failedAfterUsageReportedKeepsTokensAndRoutingMetrics() throws Exception {
+            stubRejectedDecision();
+            stubQuestion();
+            LlmUsageLedger ledger = new LlmUsageLedger();
+            LlmUsageFixtures.reported(ledger, "gpt-test", 8, 5);
+            stubAnswerWithUsage(
+                    Flux.concat(Flux.just("일부"), Flux.error(new IllegalStateException("model down"))), ledger);
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED, events);
+            assertThat(result.inputTokens()).isEqualTo(8L);
+            assertThat(result.outputTokens()).isEqualTo(5L);
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+        }
+
+        @Test
+        @DisplayName("stream() 이 동기 예외로 실패해도 FAILED 행에 임베딩과 판정 값을 남긴다")
+        void synchronousStreamFailureKeepsRoutingMetrics() throws Exception {
+            stubRejectedDecision();
+            stubQuestion();
+            when(mcpChat.stream(ROOM_ID, MEMBER_ID, QUESTION)).thenThrow(new IllegalArgumentException("bad"));
+
+            mvc.perform(ask(REQUEST_BODY, bearer())).andExpect(status().is(500));
+
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED);
+            assertThat(result.llmCallCount()).isZero();
+            assertThat(result.faqSimilarity()).isEqualTo(0.55);
+            assertThat(result.jevResult()).isEqualTo("REJECTED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":1,"totalTokens":120}"""));
+        }
+
+        private void stubRejectedDecision() {
+            stubSearch(14L);
+            when(faqDecision.evaluate(QUESTION, List.of(), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.REJECTED, null, null, null, 0, 120L, 0.55, 1));
+        }
+
+        private FaqMatch acceptedFaq() {
+            FaqMatch faq = org.mockito.Mockito.mock(FaqMatch.class);
+            when(faq.getFaqId()).thenReturn(5L);
+            when(faq.getTitle()).thenReturn("연차 사용");
+            when(faq.getAnswer()).thenReturn("FAQ 답변");
+            when(faqSearch.search(QUESTION)).thenReturn(new FaqSearchResult(List.of(faq), 14L));
+            when(faqDecision.evaluate(QUESTION, List.of(faq), null)).thenReturn(new FaqAnswerDecision(
+                    FaqAnswerDecisionStatus.ACCEPTED, faq, null, null, 0, 242L, 0.93, 2));
+            return faq;
+        }
+
+        private void stubSearch(Long embeddingTokens) {
+            when(faqSearch.search(QUESTION)).thenReturn(new FaqSearchResult(List.of(), embeddingTokens));
         }
     }
 
@@ -724,6 +1011,15 @@ class ChatStreamApiTest {
         return verifySingleFinish(expected, null);
     }
 
+    /** error 이벤트로 끝난 요청은 FAILED 한 번이며, 클라이언트에 보낸 errorCode 와 같은 값을 남긴다. */
+    private ChatMetricsResult verifySingleFailure(String errorCode, List<SseEvent> events) {
+        ChatMetricsResult result = verifySingleFinish(MetricsStatus.FAILED, events);
+        String sent = json.readTree(events.get(events.size() - 1).data()).get("errorCode").asString();
+        assertThat(sent).isEqualTo(errorCode);
+        assertThat(result.errorCode()).isEqualTo(errorCode);
+        return result;
+    }
+
     private ChatMessageResponse userMessage(String content) {
         return new ChatMessageResponse(
                 USER_MESSAGE_ID, ROOM_ID, null, MessageRole.USER, content, json.createArrayNode(), Instant.now());
@@ -755,8 +1051,20 @@ class ChatStreamApiTest {
     private void assertAiUnavailable(SseEvent event) {
         assertThat(event.name()).isEqualTo("error");
         JsonNode error = json.readTree(event.data());
-        assertThat(error.propertyNames()).containsExactly("errorCode", "message");
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message", "actions");
         assertThat(error.get("errorCode").asString()).isEqualTo("AI_UNAVAILABLE");
         assertThat(error.get("message").asString()).isEqualTo("답변을 완료하지 못했습니다.");
+        assertThat(error.get("actions").isArray()).isTrue();
+        assertThat(error.get("actions")).isEmpty();
+    }
+
+    private void assertToolUnavailable(SseEvent event) {
+        assertThat(event.name()).isEqualTo("error");
+        JsonNode error = json.readTree(event.data());
+        assertThat(error.propertyNames()).containsExactly("errorCode", "message", "actions");
+        assertThat(error.get("errorCode").asString()).isEqualTo("TOOL_UNAVAILABLE");
+        assertThat(error.get("message").asString()).isEqualTo("상담 자료를 조회하지 못해 답변하지 못했습니다.");
+        assertThat(error.get("actions")).extracting(JsonNode::asString)
+                .containsExactly("CONNECT_COUNSELOR", "ASK_BOARD");
     }
 }
