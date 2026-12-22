@@ -8,7 +8,8 @@ import java.time.Instant;
 
 /**
  * 요청이 끝났을 때 chat_metrics 행에 채울 값. FAQ 유사도, 검증 결과, 임베딩 토큰, 검증 지표는 optimized 모드의 FAQ 판정을
- * 거친 요청만 withRouting 으로 채우고, 그 밖의 요청은 null 이다.
+ * 거친 요청만 withRouting 으로 채우고, 그 밖의 요청은 null 이다. 판정을 건너뛴(SKIPPED) 요청의 FAQ 유사도는 판정 점수가
+ * 아니라 후보 1위의 벡터 유사도이다.
  * 토큰 수는 모든 모델 호출이 사용량을 보고했을 때만 값이 있다.
  * createdAt 은 요청을 접수한 시각이다. 시작 기록이 없어 끝난 행을 새로 넣을 때 created_at 으로 쓴다.
  */

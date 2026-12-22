@@ -174,7 +174,8 @@ public class ChatStreamService {
             searched = FaqRoutingMetrics.searchOnly(search.embeddingTokens());
             FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, search.matches(), null);
             FaqMatch accepted = decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
-            return new FaqRouting(accepted, FaqRoutingMetrics.of(search.embeddingTokens(), decision));
+            return new FaqRouting(
+                    accepted, FaqRoutingMetrics.of(search.embeddingTokens(), decision, search.matches()));
         } catch (RuntimeException exception) {
             log.warn("FAQ routing failed. Trying LLM path. errorType={}", exception.getClass().getSimpleName());
             return new FaqRouting(null, searched);

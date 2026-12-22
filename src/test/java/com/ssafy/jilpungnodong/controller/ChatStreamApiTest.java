@@ -652,6 +652,33 @@ class ChatStreamApiTest {
         }
 
         @Test
+        @DisplayName("판정을 건너뛰면 LLM 경로로 답하고 지표에는 후보 1위의 유사도와 SKIPPED 가 남는다")
+        void skippedDecisionFallsBackAndKeepsTopSimilarity() throws Exception {
+            FaqMatch lowTop = org.mockito.Mockito.mock(FaqMatch.class);
+            when(lowTop.getSimilarity()).thenReturn(0.42);
+            when(faqSearch.search(QUESTION)).thenReturn(new FaqSearchResult(List.of(lowTop), 14L));
+            when(faqDecision.evaluate(QUESTION, List.of(lowTop), null)).thenReturn(
+                    new FaqAnswerDecision(FaqAnswerDecisionStatus.SKIPPED, null, null, null, 0, 0L, null, 0));
+            stubQuestion();
+            stubAnswer(Flux.just("LLM 답변"));
+            when(chatMessages.createAssistantMessage(anyLong(), anyLong(), anyLong(), anyString(), any()))
+                    .thenReturn(assistantMessage());
+
+            List<SseEvent> events = SseTestSupport.parse(streamBody(REQUEST_BODY));
+            assertThat(events).extracting(SseEvent::name).containsExactly("meta", "delta", "done");
+            assertThat(deltaTexts(events)).containsExactly("LLM 답변");
+            verify(mcpChat).stream(ROOM_ID, MEMBER_ID, QUESTION);
+            ChatMetricsResult result = verifySingleFinish(MetricsStatus.SUCCESS, events);
+            assertThat(result.responseType()).isNotEqualTo(MetricsResponseType.FAQ);
+            // 판정 점수는 없지만 후보 1위의 벡터 유사도와 임베딩 토큰은 남고, 판정 호출과 토큰은 0 으로 구분된다.
+            assertThat(result.faqSimilarity()).isEqualTo(0.42);
+            assertThat(result.jevResult()).isEqualTo("SKIPPED");
+            assertThat(result.embeddingTokens()).isEqualTo(14L);
+            assertThat(json.readTree(result.jevMetrics())).isEqualTo(json.readTree("""
+                    {"calls":0,"totalTokens":0}"""));
+        }
+
+        @Test
         @DisplayName("판정 호출의 토큰을 알 수 없으면 jev_metrics 의 totalTokens 는 null 이다")
         void unknownDecisionTokensStayNull() throws Exception {
             stubSearch(null);

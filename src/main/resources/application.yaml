@@ -94,6 +94,8 @@ faq:
     provider: ${FAQ_DECISION_PROVIDER:gemini}
     acceptance-threshold: 0.90
     rejection-threshold: 0.10
+    # 후보 1위의 벡터 유사도가 이 값보다 낮으면 판정 모델을 부르지 않고 바로 LLM 경로로 간다(-1이면 항상 판정한다).
+    minimum-similarity: ${FAQ_DECISION_MINIMUM_SIMILARITY:0.55}
     timeout: 5s
     gemini:
       api-key: ${GEMINI_API_KEY:}

@@ -60,6 +60,8 @@ CREATE INDEX IF NOT EXISTS idx_chat_message_room_created
 -- faq_similarity, jev_result, embedding_tokens, jev_metrics 는 optimized 모드에서 FAQ 판정을 거친 요청만 채운다.
 -- faq_similarity 는 판정 점수(채택된 후보의 점수, 없으면 점수를 받은 후보 중 최고 점수), jev_result 는 판정 결과,
 -- embedding_tokens 는 FAQ 후보 검색의 임베딩 토큰이다. 요청이 실패하거나 취소돼도 그때까지 알게 된 값은 남는다.
+-- jev_result 가 SKIPPED 이면 후보 1위의 벡터 유사도가 기준(faq.decision.minimum-similarity)보다 낮아 판정을 부르지 않은 것이고,
+-- 이때 faq_similarity 는 판정 점수가 아니라 후보 1위의 벡터 유사도이다.
 -- jev_metrics 는 {"calls": 판정 호출 수, "totalTokens": 판정 토큰 합} 모양이다.
 -- 호출 하나라도 사용량이 없으면 totalTokens 는 null 이다.
 CREATE TABLE IF NOT EXISTS chat_metrics (
