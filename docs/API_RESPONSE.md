@@ -8,7 +8,7 @@ API의 성공·오류 응답 형식을 정의합니다.
 HTTP 상태는 `ResponseEntity`로 지정합니다.
 
 ```json
-{ "success": true, "message": "success", "data": { "memberId": 1 } }
+{"success":true,"message":"success","data":{"memberId":1}}
 ```
 
 ## 오류
@@ -17,12 +17,7 @@ HTTP 상태는 `ResponseEntity`로 지정합니다.
 `GlobalExceptionHandler`가 상태 코드와 `ErrorResponse`로 변환합니다.
 
 ```json
-{
-  "success": false,
-  "errorCode": "FORBIDDEN",
-  "message": "접근 권한이 없습니다",
-  "errors": null
-}
+{"success":false,"errorCode":"FORBIDDEN","message":"접근 권한이 없습니다","errors":null}
 ```
 
 입력 검증 실패는 400이며 `errors`에 필드별 메시지를 담습니다.
