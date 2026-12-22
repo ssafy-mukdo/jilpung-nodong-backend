@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ssafy.jilpungnodong.mapper.ChatEvaluationMapper">
+    <resultMap id="evaluation" type="com.ssafy.jilpungnodong.entity.ChatEvaluation">
+        <constructor>
+            <idArg column="evaluation_id" javaType="java.util.UUID"
+                   typeHandler="org.apache.ibatis.type.ObjectTypeHandler"/>
+            <arg column="member_id" javaType="_long"/>
+            <arg column="question" javaType="String"/>
+            <arg column="baseline_result" javaType="String"/>
+            <arg column="optimized_result" javaType="String"/>
+            <arg column="created_at" javaType="java.time.Instant"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="columns">
+        evaluation_id, member_id, question, CAST(baseline_result AS text) AS baseline_result,
+        CAST(optimized_result AS text) AS optimized_result, created_at
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO chat_evaluation (evaluation_id, member_id, question, baseline_result, optimized_result, created_at)
+        VALUES (#{evaluationId}, #{memberId}, #{question}, CAST(#{baselineResult,jdbcType=VARCHAR} AS jsonb),
+                CAST(#{optimizedResult,jdbcType=VARCHAR} AS jsonb), #{createdAt})
+    </insert>
+
+    <select id="findByIdAndMemberId" resultMap="evaluation">
+        SELECT <include refid="columns"/>
+        FROM chat_evaluation
+        WHERE evaluation_id = #{evaluationId}
+          AND member_id = #{memberId}
+    </select>
+
+    <select id="findByMemberId" resultMap="evaluation">
+        SELECT <include refid="columns"/>
+        FROM chat_evaluation
+        WHERE member_id = #{memberId}
+        <if test="cursorCreatedAt != null and cursorEvaluationId != null">
+            AND (created_at, evaluation_id) &lt; (#{cursorCreatedAt}, #{cursorEvaluationId})
+        </if>
+        ORDER BY created_at DESC, evaluation_id DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

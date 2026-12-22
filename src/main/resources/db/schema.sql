@@ -87,7 +87,18 @@ CREATE TABLE IF NOT EXISTS chat_metrics (
 CREATE INDEX IF NOT EXISTS idx_chat_metrics_created
     ON chat_metrics (created_at DESC, request_id DESC);
 
+-- 관리자 답변 비교 이력. 비교 경로의 결과를 한 행에 함께 보관한다.
+CREATE TABLE IF NOT EXISTS chat_evaluation (
+    evaluation_id UUID PRIMARY KEY,
+    member_id BIGINT NOT NULL REFERENCES member(member_id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    baseline_result JSONB NOT NULL CHECK (jsonb_typeof(baseline_result) = 'object'),
+    optimized_result JSONB NOT NULL CHECK (jsonb_typeof(optimized_result) = 'object'),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
+CREATE INDEX IF NOT EXISTS idx_chat_evaluation_member_created
+    ON chat_evaluation (member_id, created_at DESC, evaluation_id DESC);
 
 -- ===== 임베딩(벡터) 검색 =====
 -- 아래부터는 PostgreSQL + pgvector 전용이다. H2는 vector 타입과 CREATE EXTENSION을 몰라서 실행하지 못한다.
