@@ -20,6 +20,7 @@ public enum ErrorCode {
     EMAIL_DUPLICATED(HttpStatus.CONFLICT, "이미 가입된 이메일입니다"),
     CHAT_ROOM_FORBIDDEN(HttpStatus.FORBIDDEN, "채팅방 접근 권한이 없습니다"),
     CHAT_ROOM_NOT_FOUND(HttpStatus.NOT_FOUND, "채팅방을 찾을 수 없습니다"),
+    EVALUATION_NOT_FOUND(HttpStatus.NOT_FOUND, "답변 비교 이력을 찾을 수 없습니다"),
     INVALID_REPLY_MESSAGE(HttpStatus.BAD_REQUEST, "답변 대상 질문이 올바르지 않습니다"),
     CHAT_MESSAGE_ALREADY_ANSWERED(HttpStatus.CONFLICT, "이미 답변이 등록된 질문입니다"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호를 확인해 주세요"),

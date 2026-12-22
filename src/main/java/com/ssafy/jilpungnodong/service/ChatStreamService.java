@@ -8,19 +8,13 @@ import com.ssafy.jilpungnodong.dto.chat.ChatStreamDone;
 import com.ssafy.jilpungnodong.dto.chat.ChatStreamError;
 import com.ssafy.jilpungnodong.dto.chat.ChatStreamMeta;
 import com.ssafy.jilpungnodong.dto.chat.CreateChatMessageRequest;
-import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecision;
-import com.ssafy.jilpungnodong.dto.faq.FaqAnswerDecisionStatus;
 import com.ssafy.jilpungnodong.dto.faq.FaqRoutingMetrics;
 import com.ssafy.jilpungnodong.dto.metrics.ChatMetricsResult;
 import com.ssafy.jilpungnodong.dto.metrics.JevMetrics;
 import com.ssafy.jilpungnodong.dto.metrics.LlmUsageSummary;
-import com.ssafy.jilpungnodong.dto.search.FaqMatch;
-import com.ssafy.jilpungnodong.dto.search.FaqSearchResult;
-import com.ssafy.jilpungnodong.dto.search.SourceItem;
 import com.ssafy.jilpungnodong.entity.MetricsStatus;
 import com.ssafy.jilpungnodong.exception.BusinessException;
 import com.ssafy.jilpungnodong.exception.ErrorCode;
-import com.ssafy.jilpungnodong.exception.McpToolUnavailableException;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -33,7 +27,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -66,31 +59,24 @@ public class ChatStreamService {
 
 
     static final int MAX_CONTENT_LENGTH = 2000;
-    static final String RESPONSE_TYPE_LLM = "LLM";
-    private static final int MAX_CAUSE_DEPTH = 10;
 
     private final ChatMessageService chatMessageService;
     private final ChatMetricsService chatMetricsService;
     private final ChatRoomTitleService chatRoomTitleService;
-    private final ObjectProvider<McpChatService> mcpChatServiceProvider;
-    private final FaqService faqService;
-    private final FaqAnswerDecisionService faqAnswerDecisionService;
+    private final ChatAnswerService chatAnswerService;
     private final AnswerMode answerMode;
     private final ObjectMapper objectMapper;
     private final Duration idleTimeout;
     private final Duration maxDuration;
 
     /**
-     * McpChatService 는 MCP 클라이언트를 끄면(spring.ai.mcp.client.enabled=false) 없는 빈이라 ObjectProvider 로 받는다.
      * idleTimeout 은 모델 신호(답변 조각) 사이의 최대 간격, maxDuration 은 연결 하나의 최대 유지 시간(최후의 방어선)이다.
      */
     public ChatStreamService(
             ChatMessageService chatMessageService,
             ChatMetricsService chatMetricsService,
             ChatRoomTitleService chatRoomTitleService,
-            ObjectProvider<McpChatService> mcpChatServiceProvider,
-            FaqService faqService,
-            FaqAnswerDecisionService faqAnswerDecisionService,
+            ChatAnswerService chatAnswerService,
             ObjectMapper objectMapper,
             @Value("${app.chat.answer-mode:baseline}") AnswerMode answerMode,
             @Value("${app.chat.stream-idle-timeout:60s}") Duration idleTimeout,
@@ -99,9 +85,7 @@ public class ChatStreamService {
         this.chatMessageService = chatMessageService;
         this.chatMetricsService = chatMetricsService;
         this.chatRoomTitleService = chatRoomTitleService;
-        this.mcpChatServiceProvider = mcpChatServiceProvider;
-        this.faqService = faqService;
-        this.faqAnswerDecisionService = faqAnswerDecisionService;
+        this.chatAnswerService = chatAnswerService;
         this.answerMode = answerMode;
         this.objectMapper = objectMapper;
         this.idleTimeout = idleTimeout;
@@ -125,26 +109,21 @@ public class ChatStreamService {
         validate(roomId, request);
         chatMessageService.validateRoomAccess(memberId, roomId);
 
-        FaqRouting routing = answerMode == AnswerMode.OPTIMIZED ? route(request.content()) : null;
-        FaqMatch faq = routing != null ? routing.faq() : null;
-        McpChatService mcpChatService = faq == null ? mcpChatServiceProvider.getIfAvailable() : null;
-        if (faq == null && mcpChatService == null) {
-            throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
-        }
+        ChatAnswerService.PreparedAnswer prepared =
+                chatAnswerService.prepare(request.content(), answerMode == AnswerMode.OPTIMIZED);
+        prepared.requireAvailable();
 
         ChatMessageResponse question = chatMessageService.createUserMessage(memberId, roomId, request);
         requestRoomTitle(memberId, roomId, question.messageId(), request.content());
         UUID requestId = UUID.randomUUID();
         MetricsRecorder metrics = new MetricsRecorder(
-                requestId, question.messageId(), startedNanos, acceptedAt, faq != null,
-                routing != null ? routing.metrics() : null);
+                requestId, question.messageId(), startedNanos, acceptedAt, prepared.isFaq(),
+                prepared.routing() != null ? prepared.routing().metrics() : null);
         chatMetricsService.start(requestId, question.messageId(), acceptedAt);
 
         AssistantStream assistant = null;
         try {
-            assistant = faq == null
-                    ? mcpChatService.stream(roomId, memberId, request.content()) : faqStream(faq);
-            String responseType = faq == null ? RESPONSE_TYPE_LLM : SourceItem.TYPE_FAQ;
+            assistant = prepared.stream(roomId, memberId, request.content());
 
             SseEmitter emitter = new SseEmitter(maxDuration.toMillis());
             ChatStreamMeta meta = new ChatStreamMeta(requestId.toString(), roomId, question.messageId());
@@ -155,32 +134,13 @@ public class ChatStreamService {
                     memberId,
                     roomId,
                     question.messageId(),
-                    responseType
+                    prepared.responseType()
             );
             session.start(assistant.content(), meta);
             return emitter;
         } catch (RuntimeException exception) {
             metrics.record(MetricsStatus.FAILED, assistant != null ? assistant.usage() : new LlmUsageLedger());
             throw exception;
-        }
-    }
-
-    /**
-     * FAQ 후보를 찾아 판정한다. 채택된 FAQ 가 없거나 중간에 실패하면 faq 는 null 이다. 실패해도 그때까지 알게 된 임베딩
-     * 토큰은 지표용으로 남긴다.
-     */
-    private FaqRouting route(String question) {
-        FaqRoutingMetrics searched = null;
-        try {
-            FaqSearchResult search = faqService.search(question);
-            searched = FaqRoutingMetrics.searchOnly(search.embeddingTokens());
-            FaqAnswerDecision decision = faqAnswerDecisionService.evaluate(question, search.matches(), null);
-            FaqMatch accepted = decision.status() == FaqAnswerDecisionStatus.ACCEPTED ? decision.selectedFaq() : null;
-            return new FaqRouting(
-                    accepted, FaqRoutingMetrics.of(search.embeddingTokens(), decision, search.matches()));
-        } catch (RuntimeException exception) {
-            log.warn("FAQ routing failed. Trying LLM path. errorType={}", exception.getClass().getSimpleName());
-            return new FaqRouting(null, searched);
         }
     }
 
@@ -200,19 +160,8 @@ public class ChatStreamService {
         }
     }
 
-    private AssistantStream faqStream(FaqMatch faq) {
-        SourceCollector sources = new SourceCollector();
-        sources.addAll(List.of(new SourceItem(
-                SourceItem.TYPE_FAQ, faq.getFaqId(), SourceItem.FAQ_SOURCE_NAME, faq.getSourceKey(),
-                faq.getTitle(), faq.getQuestion(), faq.getAnswer(), null, null, faq.getSimilarity())));
-        return new AssistantStream(Flux.just(faq.getAnswer()), sources);
-    }
-
     enum AnswerMode {
         BASELINE, OPTIMIZED
-    }
-
-    private record FaqRouting(FaqMatch faq, FaqRoutingMetrics metrics) {
     }
 
     private void validate(long roomId, CreateChatMessageRequest request) {
@@ -315,21 +264,6 @@ public class ChatStreamService {
     }
 
     /**
-     * 오류나 그 원인 체인에 McpToolUnavailableException 이 있는지 본다. 지금 Spring AI 는 예외를 그대로 전달하지만,
-     * 버전이나 중간 연산자가 감싸도 알아보도록 원인을 따라간다. 순환 참조에 대비해 깊이를 제한한다.
-     */
-    private static boolean isToolUnavailable(Throwable error) {
-        Throwable current = error;
-        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
-            if (current instanceof McpToolUnavailableException) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
-    }
-
-    /**
      * 요청 하나의 스트림 상태를 들고 있는 구독자. 답변 조각은 publishOn 워커 한 곳에서 순서대로 들어온다.
      *
      * 상태는 STREAMING, SAVING, TERMINATED 순으로만 간다. 정상 종료(onComplete)는 STREAMING 에서 SAVING 으로
@@ -415,9 +349,10 @@ public class ChatStreamService {
             }
 
             log.warn("Chat stream failed. roomId={}, userMessageId={}", roomId, userMessageId, error);
-            ChatStreamError payload = isToolUnavailable(error)
+            ErrorCode errorCode = ChatAnswerService.streamErrorCode(error);
+            ChatStreamError payload = errorCode == ErrorCode.TOOL_UNAVAILABLE
                     ? ChatStreamError.toolUnavailable()
-                    : ChatStreamError.of(ErrorCode.AI_UNAVAILABLE);
+                    : ChatStreamError.of(errorCode);
             metrics.record(MetricsStatus.FAILED, usage, payload.errorCode());
             finish("error", payload);
         }
