@@ -108,7 +108,8 @@ app:
     room-title:
       llm-enabled: true
       timeout: 5s
-    answer-mode: ${CHAT_ANSWER_MODE:baseline}
+    # 답변 모드. optimized(기본)는 FAQ 검색과 판정 모델을 거친다. CHAT_ANSWER_MODE=baseline 이면 답변 모델만 쓴다.
+    answer-mode: ${CHAT_ANSWER_MODE:optimized}
   pricing:
     # 모델별 공식 정가(100만 토큰당 USD). 확인 날짜 2026-12-22.
     # gpt-4.1-mini, text-embedding-3-small: https://developers.openai.com/api/docs/pricing (Standard 표). cached input 할인(0.10)은 사용량에서 구분되지 않아 적용하지 않는다.

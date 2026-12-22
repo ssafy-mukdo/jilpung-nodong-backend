@@ -36,7 +36,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * MCP 클라이언트를 끄면 McpChatService 빈이 없다. 이때 채팅 POST 는 질문을 저장하기 전에 503 AI_UNAVAILABLE JSON 으로
  * 끝나야 한다(스트림을 열지도, 질문 행이나 지표 행을 남기지도 않는다).
  */
-@SpringBootTest(properties = "spring.ai.mcp.client.enabled=false")
+@SpringBootTest(properties = {
+        "spring.ai.mcp.client.enabled=false",
+        "app.chat.answer-mode=baseline"
+})
 @AutoConfigureMockMvc
 class ChatStreamUnavailableApiTest {
 

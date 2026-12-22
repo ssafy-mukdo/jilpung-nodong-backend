@@ -62,7 +62,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.username=${AUTH_TEST_DB_USERNAME:jilpung}",
         "spring.datasource.password=${AUTH_TEST_DB_PASSWORD:}",
         "spring.sql.init.mode=always",
-        "spring.sql.init.schema-locations=classpath:db/schema.sql"
+        "spring.sql.init.schema-locations=classpath:db/schema.sql",
+        "app.chat.answer-mode=baseline"
 })
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "AUTH_TEST_DB_URL", matches = "jdbc:postgresql:.*")
